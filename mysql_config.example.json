@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "host": "127.0.0.1",
+  "port": 3306,
+  "user": "pubevent",
+  "password": "GANTI_PASSWORD_MYSQL",
+  "database": "pubevent"
+}

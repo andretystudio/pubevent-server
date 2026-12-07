@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: pubevent-server
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PUBEVENT_DB_PATH
+        value: /data/copakita.db
+      # Untuk memakai MySQL di Render/Cloud, aktifkan variable berikut:
+      # - key: DB_BACKEND
+      #   value: mysql
+      # - key: MYSQL_URL
+      #   value: mysql://user:password@host:3306/pubevent
+    disk:
+      name: pubevent-data
+      mountPath: /data
+      sizeGB: 1

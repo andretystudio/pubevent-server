@@ -1,0 +1,24 @@
+{
+  "name": "PubEvent — Manajemen Turnamen Olahraga",
+  "short_name": "PubEvent",
+  "description": "Aplikasi manajemen turnamen olahraga seperti Copa Fácil: Liga, Fase Grup, Bagan Gugur, Klasemen Otomatis & Statistik Pemain.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#059669",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

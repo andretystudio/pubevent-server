@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#059669" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="PubEvent" />
+  <title>PubEvent — Manajemen Turnamen Olahraga</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="splashScreen" class="splash-screen" role="status" aria-label="Memuat PubEvent">
+    <div class="splash-inner">
+      <img src="/icon.svg" alt="PubEvent" class="splash-logo" />
+      <h1 class="splash-title">PubEvent</h1>
+      <p class="splash-sub">Kelola Turnamen Olahraga dalam Genggaman Anda</p>
+      <div class="splash-bar-track">
+        <div id="splashBarFill" class="splash-bar-fill"></div>
+      </div>
+      <div class="splash-credit">Created by H Rudi &amp; Publisher Photosport</div>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <button class="btn btn-icon btn-sm drawer-toggle-btn" id="btnDrawerToggle" type="button" title="Menu" aria-label="Buka Menu" aria-expanded="false" aria-controls="appDrawer">☰</button>
+          <a class="brand" id="brandHomeBtn" href="/">
+            <img src="/icon.svg" alt="PubEvent" class="brand-icon" />
+            <div>
+              <div class="brand-title">PubEvent</div>
+              <span class="brand-sub">Manajemen Turnamen & Liga</span>
+            </div>
+          </a>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-sm hidden" id="btnBackHome" type="button">← Semua Turnamen</button>
+          <button class="btn btn-sm hidden" id="btnTogglePublicMode" type="button" title="Pratinjau Mode Penonton">👁️ Mode Penonton</button>
+          <button class="btn btn-icon btn-sm" id="btnThemeToggle" type="button" title="Ubah Tema">🌙</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="drawerBackdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+    <aside id="appDrawer" class="app-drawer" aria-hidden="true" aria-label="Menu Navigasi">
+      <div class="drawer-head">
+        <div class="drawer-brand">
+          <img src="/icon.svg" alt="PubEvent" class="brand-icon" />
+          <div>
+            <div class="brand-title">PubEvent</div>
+            <span class="brand-sub">Manajemen Turnamen & Liga</span>
+          </div>
+        </div>
+        <button class="btn btn-icon btn-sm" id="btnDrawerClose" type="button" aria-label="Tutup Menu">✕</button>
+      </div>
+      <nav class="drawer-nav">
+        <button class="drawer-item active" data-drawer-action="home" type="button"><span class="drawer-ico">🏠</span><span>Home</span></button>
+        <button class="drawer-item" data-drawer-action="list" type="button"><span class="drawer-ico">📋</span><span>Daftar Turnamen</span></button>
+        <button class="drawer-item" data-drawer-action="events" type="button"><span class="drawer-ico">🔥</span><span>Daftar Event</span></button>
+        <button class="drawer-item" data-drawer-action="share" type="button"><span class="drawer-ico">📲</span><span>Bagikan App</span></button>
+        <button class="drawer-item" data-drawer-action="about" type="button"><span class="drawer-ico">ℹ️</span><span>Tentang kami</span></button>
+        <button class="drawer-item" data-drawer-action="contact" type="button"><span class="drawer-ico">📞</span><span>Hubungi Kami</span></button>
+      </nav>
+      <div class="drawer-foot">
+        <div>PubEvent v1.0.0</div>
+        <div class="drawer-credit">Created by H Rudi &amp; Publisher Photosport</div>
+      </div>
+    </aside>
+
+    <main class="container" id="appRoot">
+      <div class="empty-state">Memuat PubEvent...</div>
+    </main>
+
+    <nav class="bottom-nav hidden" id="mobileBottomNav">
+      <button class="bottom-nav-btn active" data-tab="matches" type="button"><span class="nav-ico">📅</span>Jadwal</button>
+      <button class="bottom-nav-btn" data-tab="standings" type="button"><span class="nav-ico">📊</span>Klasemen</button>
+      <button class="bottom-nav-btn" data-tab="bracket" type="button"><span class="nav-ico">🏆</span>Bagan</button>
+      <button class="bottom-nav-btn" data-tab="stats" type="button"><span class="nav-ico">⚽</span>Statistik</button>
+      <button class="bottom-nav-btn" data-tab="polls" type="button"><span class="nav-ico">🗳️</span>Voting</button>
+      <button class="bottom-nav-btn" data-tab="teams" type="button"><span class="nav-ico">⚙️</span>Tim</button>
+    </nav>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="toastRoot" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
