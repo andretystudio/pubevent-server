@@ -549,6 +549,47 @@ function openContactModal() {
   });
 }
 
+function openSupportModal() {
+  const briAccount = '765601005973501';
+  const briName = 'RUDI HARYANTO';
+  const danaNumber = '089654291381';
+  showModal(`
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">💝 Support Kami</h3>
+        <button class="btn btn-sm" data-close-modal type="button">✕</button>
+      </div>
+      <p style="margin-top:0; font-size:0.88rem; color:var(--text-muted);">
+        Dukung pengembangan &amp; operasional server PubEvent 24 jam melalui pilihan transfer berikut:
+      </p>
+      <div class="card" style="background:var(--surface-2); padding:14px; margin-bottom:10px; border:1px solid var(--border);">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <span style="font-size:0.82rem; font-weight:800; color:var(--primary);">🏦 Transfer Bank BRI</span>
+          <button class="btn btn-primary btn-sm" id="btnCopyBriAccount" type="button">📋 Salin</button>
+        </div>
+        <div style="font-size:1.18rem; font-weight:800; letter-spacing:0.03em;">${briAccount}</div>
+        <div style="font-size:0.84rem; font-weight:700; color:var(--text-muted); margin-top:2px;">a.n. ${briName}</div>
+      </div>
+      <div class="card" style="background:var(--surface-2); padding:14px; margin-bottom:14px; border:1px solid var(--border);">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <span style="font-size:0.82rem; font-weight:800; color:var(--primary);">💳 Transfer DANA</span>
+          <button class="btn btn-primary btn-sm" id="btnCopyDanaNumber" type="button">📋 Salin</button>
+        </div>
+        <div style="font-size:1.18rem; font-weight:800; letter-spacing:0.03em;">${danaNumber}</div>
+      </div>
+      <button class="btn" data-close-modal type="button" style="width:100%;">Tutup</button>
+    </div>
+  `);
+  document.getElementById('btnCopyBriAccount')?.addEventListener('click', () => {
+    copyTextSafe(briAccount);
+    showToast(`No. Rekening BRI disalin: ${briAccount}`);
+  });
+  document.getElementById('btnCopyDanaNumber')?.addEventListener('click', () => {
+    copyTextSafe(danaNumber);
+    showToast(`No. DANA disalin: ${danaNumber}`);
+  });
+}
+
 function renderHomeView() {
   const cards = renderTournamentCards(state.tournaments);
 
@@ -2339,6 +2380,8 @@ async function init() {
         loadEventsView();
       } else if (action === 'share') {
         openShareAppModal();
+      } else if (action === 'support') {
+        openSupportModal();
       } else if (action === 'about') {
         openAboutModal();
       } else if (action === 'contact') {

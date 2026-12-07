@@ -4,10 +4,12 @@ __pycache__/
 pubevent.log
 tunnel.log
 public_url.txt
+railway_url.txt
 tunnel_config.json
 mysql_config.json
 copakita.db
 copakita.db-*
+.railway/
 android/build/
 android/local.properties
 
