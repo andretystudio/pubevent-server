@@ -6,12 +6,11 @@ import WebKit
 class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
 
     private let prefsKeyRemoteUrl = "pubevent_remote_url"
-    private let defaultServerUrl = "https://rascal-bullseye-sports.ngrok-free.dev"
+    private let prefsKeyUrlVersion = "pubevent_remote_url_version"
+    private let currentUrlVersion = 6
+    private let defaultServerUrl = "https://pubevent-server-production.up.railway.app"
     private let fallbackServerUrls = [
-        "https://rascal-bullseye-sports.ngrok-free.dev",
-        "http://192.168.18.7:8899",
-        "http://Publisher-Photosport:8899",
-        "http://192.168.137.1:8899"
+        "https://pubevent-server-production.up.railway.app"
     ]
 
     private var webView: WKWebView!
@@ -95,7 +94,13 @@ class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, W
     }
 
     private func getServerUrl() -> String {
-        let saved = UserDefaults.standard.string(forKey: prefsKeyRemoteUrl)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let defaults = UserDefaults.standard
+        if defaults.integer(forKey: prefsKeyUrlVersion) < currentUrlVersion {
+            defaults.set(currentUrlVersion, forKey: prefsKeyUrlVersion)
+            defaults.set(defaultServerUrl, forKey: prefsKeyRemoteUrl)
+            return defaultServerUrl
+        }
+        let saved = defaults.string(forKey: prefsKeyRemoteUrl)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return saved.isEmpty ? defaultServerUrl : saved
     }
 
@@ -200,10 +205,8 @@ class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, W
         <body>
           <div class="box">
             <h2>Server Belum Terhubung</h2>
-            <p>Tidak dapat terhubung ke <code>\(safeUrl)</code>.<br>Pastikan iPhone &amp; PC di jaringan Wi-Fi/LAN/Hotspot yang sama dan server PubEvent aktif di PC.</p>
+            <p>Tidak dapat terhubung ke <code>\(safeUrl)</code>.<br>Pastikan koneksi internet aktif dan server PubEvent sedang online.</p>
             <button class="p" onclick="window.PubEventNative.reloadServer()">Coba Hubungkan Lagi</button>
-            <button class="s" onclick="window.PubEventNative.connectToUrl('http://Publisher-Photosport.local:8899')">Gunakan mDNS (Publisher-Photosport.local)</button>
-            <button class="s" onclick="window.PubEventNative.connectToUrl('http://192.168.137.1:8899')">Gunakan Hotspot PC (192.168.137.1)</button>
             <button class="s" onclick="window.PubEventNative.openConnectionDialog()">Ubah Alamat Server Manual</button>
           </div>
         </body>

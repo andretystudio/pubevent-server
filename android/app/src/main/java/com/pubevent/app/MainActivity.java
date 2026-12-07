@@ -74,14 +74,10 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "pubevent_prefs";
     private static final String KEY_REMOTE_URL = "remote_url";
     private static final String KEY_URL_VERSION = "remote_url_version";
-    private static final int CURRENT_URL_VERSION = 5;
-    private static final String DEFAULT_SERVER_URL = "https://rascal-bullseye-sports.ngrok-free.dev";
+    private static final int CURRENT_URL_VERSION = 6;
+    private static final String DEFAULT_SERVER_URL = "https://pubevent-server-production.up.railway.app";
     private static final String[] FALLBACK_SERVER_URLS = {
-        "https://rascal-bullseye-sports.ngrok-free.dev",
-        "http://192.168.18.7:8899",
-        "http://Publisher-Photosport:8899",
-        "http://192.168.137.1:8899",
-        "http://10.0.2.2:8899"
+        "https://pubevent-server-production.up.railway.app"
     };
 
     private WebView webView;
@@ -376,10 +372,8 @@ public class MainActivity extends Activity {
             "button{width:100%;padding:12px;border:none;border-radius:10px;font-weight:700;font-size:14px;cursor:pointer;margin-top:10px;}" +
             ".p{background:#059669;color:#fff;}.s{background:#1e293b;color:#f1f5f9;border:1px solid #334155;font-size:13px;padding:10px;}</style></head><body>" +
             "<div class='box'><h2>Server Belum Terhubung</h2>" +
-            "<p>Tidak dapat terhubung ke <code>" + safeUrl + "</code>.<br>Pastikan HP &amp; PC di jaringan Wi-Fi/LAN/Hotspot yang sama dan server PubEvent aktif di PC.</p>" +
+            "<p>Tidak dapat terhubung ke <code>" + safeUrl + "</code>.<br>Pastikan koneksi internet aktif dan server PubEvent sedang online.</p>" +
             "<button class='p' onclick='window.PubEventNative.reloadServer()'>Coba Hubungkan Lagi</button>" +
-            "<button class='s' onclick=\"window.PubEventNative.connectToUrl('http://Publisher-Photosport.local:8899')\">Gunakan mDNS (Publisher-Photosport.local)</button>" +
-            "<button class='s' onclick=\"window.PubEventNative.connectToUrl('http://192.168.137.1:8899')\">Gunakan Hotspot PC (192.168.137.1)</button>" +
             "<button class='s' onclick='window.PubEventNative.openConnectionDialog()'>Ubah Alamat Server Manual</button>" +
             "</div></body></html>";
         webView.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);

@@ -455,6 +455,9 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         payload = payload.replace(
                             b"http://192.168.18.7:8899/",
                             target_base.encode("ascii"),
+                        ).replace(
+                            b"https://pubevent-server-production.up.railway.app/",
+                            target_base.encode("ascii"),
                         )
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", mime_type)

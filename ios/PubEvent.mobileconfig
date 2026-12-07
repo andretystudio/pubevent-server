@@ -89,7 +89,7 @@
 			<key>Precomposed</key>
 			<true/>
 			<key>URL</key>
-			<string>http://192.168.18.7:8899/</string>
+			<string>https://pubevent-server-production.up.railway.app/</string>
 		</dict>
 	</array>
 	<key>PayloadDescription</key>
