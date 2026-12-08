@@ -1069,8 +1069,15 @@ function formatTeamSlotsLabel(raw) {
   return n === 0 ? 'Slot Penuh (0 Tim)' : `${n} Tim`;
 }
 
+function formatEventTimeWib(raw) {
+  const txt = String(raw || '').trim();
+  if (!txt) return '';
+  return /\b(WIB|WITA|WIT)\b/i.test(txt) ? txt : `${txt} WIB`;
+}
+
 function renderCommunityEventCard(ev) {
   const dateLabel = formatIndoDate(ev.event_date);
+  const timeLabel = formatEventTimeWib(ev.event_time);
   const feeLabel = formatRegistrationFee(ev.registration_fee);
   const slotsLabel = formatTeamSlotsLabel(ev.team_slots);
   return `
@@ -1081,7 +1088,7 @@ function renderCommunityEventCard(ev) {
           <div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:6px;">
             <span class="badge badge-green">${esc(ev.sport)}</span>
             ${dateLabel ? `<span class="badge">🗓️ ${esc(dateLabel)}</span>` : ''}
-            ${ev.event_time ? `<span class="badge">⏰ ${esc(ev.event_time)}</span>` : ''}
+            ${timeLabel ? `<span class="badge">⏰ ${esc(timeLabel)}</span>` : ''}
             ${feeLabel ? `<span class="badge badge-green">💵 ${esc(feeLabel)}</span>` : ''}
           </div>
         </div>
@@ -2364,7 +2371,7 @@ function openCreateEventModal(existingEvent = null) {
             <input class="input" type="date" name="event_date" value="${esc(existingEvent ? existingEvent.event_date : '')}" required />
           </div>
           <div class="field">
-            <label>Waktu</label>
+            <label>Waktu (WIB)</label>
             <input class="input" type="time" name="event_time" value="${esc(existingEvent ? existingEvent.event_time : '')}" required />
           </div>
         </div>
@@ -2484,7 +2491,7 @@ async function openEventDetailModal(eventId) {
       </div>
       <div class="card" style="background:var(--surface-2); padding:12px; font-size:0.88rem; display:grid; gap:8px; margin-bottom:14px;">
         <div><strong>🗓️ Tanggal:</strong> ${esc(dateLabel)}</div>
-        <div><strong>⏰ Waktu:</strong> ${esc(ev.event_time || '-')}</div>
+        <div><strong>⏰ Waktu:</strong> ${esc(formatEventTimeWib(ev.event_time) || '-')}</div>
         <div><strong>💵 Nominal Pendaftaran:</strong> ${esc(feeLabel)}</div>
         <div><strong>📍 Lokasi:</strong> ${esc(ev.location || '-')}</div>
         <div><strong>🏅 Penyelenggara:</strong> ${esc(ev.organizer || '-')}</div>
