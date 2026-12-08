@@ -1072,7 +1072,8 @@ function formatTeamSlotsLabel(raw) {
 function formatEventTimeWib(raw) {
   const txt = String(raw || '').trim();
   if (!txt) return '';
-  return /\b(WIB|WITA|WIT)\b/i.test(txt) ? txt : `${txt} WIB`;
+  const cleaned = txt.replace(/\s*\b(WIB|WITA|WIT)\b/gi, '').trim();
+  return cleaned ? `${cleaned} WIB` : '';
 }
 
 function renderCommunityEventCard(ev) {
@@ -2354,6 +2355,18 @@ function openCreateEventModal(existingEvent = null) {
     ? Object.keys(state.sports)
     : ['Futsal', 'Sepak Bola', 'Mini Soccer', 'Bola Basket', 'Bola Voli', 'Bulu Tangkis', 'E-Sports'];
   const isEdit = Boolean(existingEvent);
+  const rawTime = String(existingEvent ? existingEvent.event_time || '' : '').trim();
+  const timeMatch = rawTime.match(/^(\d{1,2}):(\d{2})/);
+  const initHour = timeMatch ? timeMatch[1].padStart(2, '0') : '19';
+  const initMin = timeMatch ? timeMatch[2].padStart(2, '0') : '00';
+  const hourOptions = Array.from({ length: 24 }, (_, i) => {
+    const v = String(i).padStart(2, '0');
+    return `<option value="${v}" ${v === initHour ? 'selected' : ''}>${v}</option>`;
+  }).join('');
+  const minOptions = Array.from({ length: 60 }, (_, i) => {
+    const v = String(i).padStart(2, '0');
+    return `<option value="${v}" ${v === initMin ? 'selected' : ''}>${v}</option>`;
+  }).join('');
   showModal(`
     <div class="modal-card">
       <div class="modal-header">
@@ -2372,7 +2385,16 @@ function openCreateEventModal(existingEvent = null) {
           </div>
           <div class="field">
             <label>Waktu (WIB)</label>
-            <input class="input" type="time" name="event_time" value="${esc(existingEvent ? existingEvent.event_time : '')}" required />
+            <div style="display:flex; align-items:center; gap:6px;">
+              <select class="input" name="event_hour" aria-label="Jam WIB" style="flex:1; min-width:0;" required>
+                ${hourOptions}
+              </select>
+              <span style="font-weight:800;">:</span>
+              <select class="input" name="event_minute" aria-label="Menit WIB" style="flex:1; min-width:0;" required>
+                ${minOptions}
+              </select>
+              <span class="badge badge-green" style="flex-shrink:0;">WIB</span>
+            </div>
           </div>
         </div>
         <div class="field">
@@ -2424,7 +2446,7 @@ function openCreateEventModal(existingEvent = null) {
     const payload = {
       name: f.name.value.trim(),
       event_date: f.event_date.value,
-      event_time: f.event_time.value,
+      event_time: `${f.event_hour.value}:${f.event_minute.value}`,
       registration_fee: f.registration_fee.value.trim(),
       sport: f.sport.value,
       location: f.location.value.trim(),
