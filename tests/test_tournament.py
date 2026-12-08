@@ -447,6 +447,7 @@ class ApiIntegrationTests(unittest.TestCase):
                 "location": "GOR Jakarta",
                 "organizer": "H Rudi",
                 "organizer_contact": "+6289654291381",
+                "total_teams": 16,
                 "team_slots": 8,
                 "admin_pin": "2468",
             },
@@ -460,6 +461,7 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(ev["event_time"], "19:30")
         self.assertEqual(ev["registration_fee"], "Rp 150.000")
         self.assertEqual(ev["organizer_contact"], "+6289654291381")
+        self.assertEqual(ev["total_teams"], 16)
         self.assertEqual(ev["team_slots"], 8)
 
         status, listed = self._req("GET", "/api/community-events")
@@ -477,11 +479,12 @@ class ApiIntegrationTests(unittest.TestCase):
         status, updated = self._req(
             "PATCH",
             f"/api/community-events/{ev['id']}",
-            {"location": "Stadion Senayan", "team_slots": 3},
+            {"location": "Stadion Senayan", "total_teams": 20, "team_slots": 3},
             token=token,
         )
         self.assertEqual(status, 200)
         self.assertEqual(updated["event"]["location"], "Stadion Senayan")
+        self.assertEqual(updated["event"]["total_teams"], 20)
         self.assertEqual(updated["event"]["team_slots"], 3)
 
         status, deleted = self._req("DELETE", f"/api/community-events/{ev['id']}", token=token)

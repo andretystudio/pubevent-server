@@ -173,15 +173,15 @@ def list_community_events(conn: DbConnection) -> list[dict[str, Any]]:
     return [row_to_dict(r) for r in rows if r is not None]
 
 
-def _parse_team_slots(raw: Any) -> int | None:
+def _parse_optional_nonneg_int(raw: Any, label: str) -> int | None:
     if raw is None or str(raw).strip() == "":
         return None
     try:
         val = int(raw)
     except (TypeError, ValueError) as exc:
-        raise ApiError("Sisa slot tim harus berupa angka") from exc
+        raise ApiError(f"{label} harus berupa angka") from exc
     if val < 0:
-        raise ApiError("Sisa slot tim tidak boleh negatif")
+        raise ApiError(f"{label} tidak boleh negatif")
     return val
 
 
@@ -196,7 +196,8 @@ def create_community_event(conn: DbConnection, payload: dict[str, Any]) -> dict[
     location = (payload.get("location") or "").strip()
     organizer = (payload.get("organizer") or "").strip()
     organizer_contact = (payload.get("organizer_contact") or "").strip()
-    team_slots = _parse_team_slots(payload.get("team_slots"))
+    total_teams = _parse_optional_nonneg_int(payload.get("total_teams"), "Jumlah tim")
+    team_slots = _parse_optional_nonneg_int(payload.get("team_slots"), "Sisa slot tim")
     admin_pin = (payload.get("admin_pin") or "").strip()
     if len(admin_pin) < 4:
         raise ApiError("PIN rahasia minimal 4 karakter")
@@ -207,10 +208,10 @@ def create_community_event(conn: DbConnection, payload: dict[str, Any]) -> dict[
         """
         INSERT INTO events (
             name, event_date, event_time, registration_fee, sport, location, organizer,
-            organizer_contact, team_slots, admin_pin_hash, admin_token
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            organizer_contact, total_teams, team_slots, admin_pin_hash, admin_token
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (name, event_date, event_time, registration_fee, sport, location, organizer, organizer_contact, team_slots, admin_pin_hash, admin_token),
+        (name, event_date, event_time, registration_fee, sport, location, organizer, organizer_contact, total_teams, team_slots, admin_pin_hash, admin_token),
     )
     row = conn.execute("SELECT * FROM events WHERE id = ?", (cur.lastrowid,)).fetchone()
     ev = row_to_dict(row)
@@ -773,9 +774,12 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                             if f in payload:
                                 updates.append(f"{f} = ?")
                                 vals.append((payload[f] or "").strip())
+                        if "total_teams" in payload:
+                            updates.append("total_teams = ?")
+                            vals.append(_parse_optional_nonneg_int(payload["total_teams"], "Jumlah tim"))
                         if "team_slots" in payload:
                             updates.append("team_slots = ?")
-                            vals.append(_parse_team_slots(payload["team_slots"]))
+                            vals.append(_parse_optional_nonneg_int(payload["team_slots"], "Sisa slot tim"))
                         if updates:
                             vals.append(eid)
                             conn.execute(f"UPDATE events SET {', '.join(updates)} WHERE id = ?", tuple(vals))

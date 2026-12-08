@@ -1062,11 +1062,15 @@ function formatRegistrationFee(raw) {
   return txt;
 }
 
-function formatTeamSlotsLabel(raw) {
+function formatTeamCountLabel(raw, zeroText = '0 Tim') {
   if (raw === null || raw === undefined || raw === '') return '';
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) return '';
-  return n === 0 ? 'Slot Penuh (0 Tim)' : `${n} Tim`;
+  return n === 0 ? zeroText : `${n} Tim`;
+}
+
+function formatTeamSlotsLabel(raw) {
+  return formatTeamCountLabel(raw, 'Slot Penuh (0 Tim)');
 }
 
 function formatEventTimeWib(raw) {
@@ -1080,6 +1084,7 @@ function renderCommunityEventCard(ev) {
   const dateLabel = formatIndoDate(ev.event_date);
   const timeLabel = formatEventTimeWib(ev.event_time);
   const feeLabel = formatRegistrationFee(ev.registration_fee);
+  const totalTeamsLabel = formatTeamCountLabel(ev.total_teams);
   const slotsLabel = formatTeamSlotsLabel(ev.team_slots);
   return `
     <div class="card tour-card" data-open-event="${ev.id}">
@@ -1100,8 +1105,11 @@ function renderCommunityEventCard(ev) {
         ${ev.organizer_contact ? `<span>📞 ${esc(ev.organizer_contact)}</span>` : ''}
       </div>
       ${
-        slotsLabel
-          ? `<div style="margin-top:6px; font-size:0.82rem; font-weight:700; color:${Number(ev.team_slots) === 0 ? 'var(--danger)' : 'var(--primary)'};">👥 Sisa Slot Tim: ${esc(slotsLabel)}</div>`
+        totalTeamsLabel || slotsLabel
+          ? `<div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:6px 12px; font-size:0.82rem; font-weight:700;">
+              ${totalTeamsLabel ? `<span style="color:var(--text);">🏟️ Jumlah Tim: ${esc(totalTeamsLabel)}</span>` : ''}
+              ${slotsLabel ? `<span style="color:${Number(ev.team_slots) === 0 ? 'var(--danger)' : 'var(--primary)'};">👥 Sisa Slot Tim: ${esc(slotsLabel)}</span>` : ''}
+            </div>`
           : ''
       }
     </div>
@@ -2423,9 +2431,15 @@ function openCreateEventModal(existingEvent = null) {
             <input class="input" type="tel" name="organizer_contact" value="${esc(existingEvent ? existingEvent.organizer_contact : '')}" placeholder="08... / +628..." required />
           </div>
         </div>
-        <div class="field">
-          <label>Sisa Slot Tim (opsional)</label>
-          <input class="input" type="number" min="0" name="team_slots" value="${existingEvent && existingEvent.team_slots !== null && existingEvent.team_slots !== undefined ? esc(existingEvent.team_slots) : ''}" placeholder="Contoh: 8 (kosongkan jika tidak dibatasi)" />
+        <div class="form-row">
+          <div class="field">
+            <label>Jumlah Tim (opsional)</label>
+            <input class="input" type="number" min="0" name="total_teams" value="${existingEvent && existingEvent.total_teams !== null && existingEvent.total_teams !== undefined ? esc(existingEvent.total_teams) : ''}" placeholder="Contoh: 16" />
+          </div>
+          <div class="field">
+            <label>Sisa Slot Tim (opsional)</label>
+            <input class="input" type="number" min="0" name="team_slots" value="${existingEvent && existingEvent.team_slots !== null && existingEvent.team_slots !== undefined ? esc(existingEvent.team_slots) : ''}" placeholder="Contoh: 8" />
+          </div>
         </div>
         ${
           isEdit
@@ -2452,6 +2466,7 @@ function openCreateEventModal(existingEvent = null) {
       location: f.location.value.trim(),
       organizer: f.organizer.value.trim(),
       organizer_contact: f.organizer_contact.value.trim(),
+      total_teams: f.total_teams.value.trim() === '' ? null : Number(f.total_teams.value),
       team_slots: f.team_slots.value.trim() === '' ? null : Number(f.team_slots.value),
     };
     try {
@@ -2518,6 +2533,7 @@ async function openEventDetailModal(eventId) {
         <div><strong>📍 Lokasi:</strong> ${esc(ev.location || '-')}</div>
         <div><strong>🏅 Penyelenggara:</strong> ${esc(ev.organizer || '-')}</div>
         <div><strong>📞 Kontak Penyelenggara:</strong> ${esc(ev.organizer_contact || '-')}</div>
+        <div><strong>🏟️ Jumlah Tim:</strong> ${esc(formatTeamCountLabel(ev.total_teams) || '-')}</div>
         <div><strong>👥 Sisa Slot Tim:</strong> ${esc(formatTeamSlotsLabel(ev.team_slots) || '-')}</div>
       </div>
       ${
