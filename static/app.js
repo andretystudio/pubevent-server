@@ -3138,9 +3138,12 @@ function openMatchModal(matchId, activeModalTab = 'score') {
       if (f.home_penalty && f.home_penalty.value !== '') payload.home_penalty = Number(f.home_penalty.value);
       if (f.away_penalty && f.away_penalty.value !== '') payload.away_penalty = Number(f.away_penalty.value);
       state.bundle = await api(`/api/matches/${m.id}`, { method: 'PATCH', body: payload });
-      closeModal();
-      showToast('Skor pertandingan diperbarui!');
+      const prevX = window.scrollX;
+      const prevY = window.scrollY;
       render();
+      window.scrollTo(prevX, prevY);
+      openMatchModal(m.id, 'score');
+      showToast('Skor pertandingan diperbarui!');
     } catch (err) {
       showToast(err.message);
     }
