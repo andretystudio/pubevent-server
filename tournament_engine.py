@@ -8,6 +8,7 @@ import json
 import math
 import random
 import string
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any
@@ -472,6 +473,34 @@ def record_match_result(
     venue = payload.get("venue", match["venue"])
     notes = payload.get("notes", match["notes"])
 
+    now_ts = time.time()
+    cur_rem = match.get("remaining_seconds")
+    cur_started = match.get("timer_started_at")
+    if cur_rem is not None and cur_started is not None and match["status"] == "live":
+        elapsed = max(0, int(now_ts - float(cur_started)))
+        cur_rem = max(0, int(cur_rem) - elapsed)
+    elif cur_rem is not None:
+        cur_rem = max(0, int(cur_rem))
+
+    if "remaining_seconds" in payload:
+        raw_rem = payload["remaining_seconds"]
+        next_rem = None if raw_rem in (None, "") else max(0, min(int(raw_rem), 24 * 3600))
+    elif "remaining_minutes" in payload:
+        raw_min = payload["remaining_minutes"]
+        next_rem = None if raw_min in (None, "") else max(0, min(int(round(float(raw_min) * 60)), 24 * 3600))
+    else:
+        next_rem = cur_rem
+
+    timer_touched = ("remaining_seconds" in payload) or ("remaining_minutes" in payload)
+    if next_rem is None or next_rem <= 0 or status != "live":
+        next_started = None
+    elif "timer_running" in payload:
+        next_started = now_ts if bool(payload["timer_running"]) else None
+    elif timer_touched:
+        next_started = now_ts if (cur_started is not None and match["status"] == "live") else None
+    else:
+        next_started = now_ts if cur_started is not None else None
+
     winner_id: int | None = None
     loser_id: int | None = None
     home_id = match["home_team_id"]
@@ -516,7 +545,8 @@ def record_match_result(
         SET home_score = ?, away_score = ?,
             home_penalty = ?, away_penalty = ?,
             winner_team_id = ?, status = ?,
-            match_date = ?, match_time = ?, venue = ?, notes = ?
+            match_date = ?, match_time = ?, venue = ?, notes = ?,
+            remaining_seconds = ?, timer_started_at = ?
         WHERE id = ?
         """,
         (
@@ -530,6 +560,8 @@ def record_match_result(
             match_time or "",
             venue or "",
             notes or "",
+            next_rem,
+            next_started,
             match_id,
         ),
     )

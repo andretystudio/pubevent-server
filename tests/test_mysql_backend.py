@@ -83,7 +83,12 @@ class _FakeDictCursor:
             if upper.startswith("SET FOREIGN_KEY_CHECKS"):
                 return
         if "INFORMATION_SCHEMA.COLUMNS" in upper:
-            tbl = "teams" if "TABLE_NAME = 'TEAMS'" in upper else "events"
+            if "TABLE_NAME = 'TEAMS'" in upper:
+                tbl = "teams"
+            elif "TABLE_NAME = 'MATCHES'" in upper:
+                tbl = "matches"
+            else:
+                tbl = "events"
             self._cur.execute(f"SELECT name AS COLUMN_NAME FROM pragma_table_info('{tbl}')")
             self.description = self._cur.description
             return

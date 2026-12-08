@@ -557,7 +557,122 @@ async function api(url, options = {}) {
   if (!resp.ok) {
     throw new Error(data.error || `HTTP ${resp.status}`);
   }
+  if (data && Array.isArray(data.matches)) {
+    data._syncedAtMs = Date.now();
+  }
   return data;
+}
+
+function getMatchRemainingSeconds(m) {
+  if (!m || m.live_remaining_seconds === null || m.live_remaining_seconds === undefined) return null;
+  const base = Number(m.live_remaining_seconds);
+  if (!Number.isFinite(base)) return null;
+  if (!m.timer_running || m.status !== 'live') return Math.max(0, Math.round(base));
+  const syncedAt = state.bundle?._syncedAtMs || Date.now();
+  const elapsed = Math.max(0, Math.floor((Date.now() - syncedAt) / 1000));
+  return Math.max(0, Math.round(base) - elapsed);
+}
+
+function formatMatchClock(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const hours = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const remSec = s % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, '0')}:${String(remSec).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(remSec).padStart(2, '0')}`;
+}
+
+function formatMatchRemainingLabel(m) {
+  const sec = getMatchRemainingSeconds(m);
+  if (sec === null) return '';
+  if (sec <= 0) return 'Waktu Habis (0 mnt)';
+  const minsCeil = Math.ceil(sec / 60);
+  if (m.timer_running && m.status === 'live') {
+    return `Sisa ${minsCeil} mnt · ${formatMatchClock(sec)}`;
+  }
+  return `Sisa ${minsCeil} mnt (${formatMatchClock(sec)})`;
+}
+
+function refreshMatchCountdownElements() {
+  const matches = state.bundle?.matches || [];
+  if (matches.length === 0) return;
+  const byId = new Map(matches.map((m) => [String(m.id), m]));
+
+  document.querySelectorAll('[data-match-timer]').forEach((el) => {
+    const m = byId.get(el.dataset.matchTimer);
+    if (!m) return;
+    const sec = getMatchRemainingSeconds(m);
+    if (sec === null) return;
+    el.textContent = `⏱️ ${formatMatchRemainingLabel(m)}`;
+    el.classList.toggle('running', Boolean(m.timer_running && m.status === 'live' && sec > 0));
+    el.classList.toggle('expired', sec <= 0);
+  });
+
+  document.querySelectorAll('[data-match-clock-big]').forEach((el) => {
+    const m = byId.get(el.dataset.matchClockBig);
+    if (!m) return;
+    const sec = getMatchRemainingSeconds(m);
+    el.textContent = sec === null ? '--:--' : formatMatchClock(sec);
+    el.classList.toggle('running', Boolean(m.timer_running && m.status === 'live' && sec > 0));
+    el.classList.toggle('expired', sec !== null && sec <= 0);
+  });
+
+  document.querySelectorAll('[data-match-clock-sub]').forEach((el) => {
+    const m = byId.get(el.dataset.matchClockSub);
+    if (!m) return;
+    const sec = getMatchRemainingSeconds(m);
+    if (sec === null) {
+      el.textContent = 'Waktu pertandingan belum diatur panitia';
+    } else if (sec <= 0) {
+      el.textContent = 'Waktu pertandingan telah habis (0 menit tersisa)';
+    } else {
+      const minsCeil = Math.ceil(sec / 60);
+      const statusTxt = m.timer_running && m.status === 'live' ? 'Sedang berjalan' : 'Dijeda';
+      el.textContent = `Sisa ${minsCeil} menit pertandingan · ${statusTxt}`;
+    }
+  });
+}
+
+let _matchClockInterval = null;
+let _spectatorSyncInterval = null;
+
+function ensureMatchClockTicker() {
+  if (!_matchClockInterval) {
+    _matchClockInterval = setInterval(() => {
+      if (state.view === 'tournament' && state.bundle) {
+        refreshMatchCountdownElements();
+      }
+    }, 1000);
+  }
+  if (!_spectatorSyncInterval) {
+    _spectatorSyncInterval = setInterval(async () => {
+      if (state.view !== 'tournament' || !state.bundle?.tournament) return;
+      if (isEditable()) return;
+      const tid = state.bundle.tournament.id;
+      const endpoint = state.publicCodeLock
+        ? `/api/public/${encodeURIComponent(state.publicCodeLock)}`
+        : `/api/tournaments/${tid}`;
+      try {
+        const fresh = await api(endpoint, { tournamentId: tid });
+        if (state.view !== 'tournament') return;
+        const openModalId = document.querySelector('[data-match-modal-id]')?.dataset?.matchModalId;
+        const activeModalTab = document.querySelector('.modal-tab-btn.active')?.dataset?.matchTab || 'score';
+        state.bundle = fresh;
+        if (!document.querySelector('#modalRoot .modal-backdrop')) {
+          render();
+        } else if (openModalId) {
+          refreshMatchCountdownElements();
+          const scoreBox = document.querySelector(`[data-match-modal-score="${openModalId}"]`);
+          const updatedMatch = (fresh.matches || []).find((x) => String(x.id) === String(openModalId));
+          if (scoreBox && updatedMatch && activeModalTab === 'time') {
+            scoreBox.textContent = `${updatedMatch.home_score ?? 0} : ${updatedMatch.away_score ?? 0}`;
+          }
+        }
+      } catch (_) {}
+    }, 12000);
+  }
 }
 
 function teamBadgeHtml(team, fallback = 'TBD') {
@@ -1296,6 +1411,16 @@ function renderMatchCard(m) {
     })
     .join('');
 
+  const secLeft = getMatchRemainingSeconds(m);
+  const timerHtml =
+    secLeft !== null
+      ? `<div class="match-timer-row">
+          <span class="match-timer-pill ${m.timer_running && isLive && secLeft > 0 ? 'running' : secLeft <= 0 ? 'expired' : ''}" data-match-timer="${m.id}">
+            ⏱️ ${esc(formatMatchRemainingLabel(m))}
+          </span>
+        </div>`
+      : '';
+
   return `
     <div class="match-card" data-match-id="${m.id}">
       <div class="match-card-top">
@@ -1323,6 +1448,7 @@ function renderMatchCard(m) {
           <span class="match-team-name">${esc(m.away_team ? m.away_team.name : 'Menunggu')}</span>
         </div>
       </div>
+      ${timerHtml}
       ${eventsSummary ? `<div class="match-events-mini">${eventsSummary}</div>` : ''}
     </div>
   `;
@@ -2501,7 +2627,7 @@ function openAddPlayerModal(teamId) {
   });
 }
 
-function openMatchModal(matchId) {
+function openMatchModal(matchId, activeModalTab = 'score') {
   const m = state.bundle.matches.find((item) => item.id === matchId);
   if (!m) return;
   if (m.status === 'bye') {
@@ -2513,6 +2639,11 @@ function openMatchModal(matchId) {
   const awayTeam = state.bundle.teams.find((t) => t.id === m.away_team_id);
   const editable = isEditable();
   const canEdit = editable && m.home_team_id && m.away_team_id;
+  const secLeft = getMatchRemainingSeconds(m);
+  const isTimerRunning = Boolean(m.timer_running && m.status === 'live' && secLeft !== null && secLeft > 0);
+  const inputMins = secLeft !== null ? Math.floor(secLeft / 60) : 15;
+  const inputSecs = secLeft !== null ? secLeft % 60 : 0;
+  const minsCeil = secLeft !== null ? Math.ceil(secLeft / 60) : null;
 
   const eventsHtml = (m.events || [])
     .map((ev) => {
@@ -2534,8 +2665,16 @@ function openMatchModal(matchId) {
       .join('');
   };
 
+  const timeTabBadge = secLeft !== null ? ` (${secLeft <= 0 ? '0 mnt' : `${minsCeil} mnt`})` : '';
+  const timeStatusSub =
+    secLeft === null
+      ? 'Waktu pertandingan belum diatur panitia'
+      : secLeft <= 0
+        ? 'Waktu pertandingan telah habis (0 menit tersisa)'
+        : `Sisa ${minsCeil} menit pertandingan · ${isTimerRunning ? 'Sedang berjalan' : 'Dijeda'}`;
+
   showModal(`
-    <div class="modal-card">
+    <div class="modal-card" data-match-modal-id="${m.id}">
       <div class="modal-header">
         <h3 class="modal-title">${esc(m.round_label || 'Detail Pertandingan')}</h3>
         <div style="display:flex; gap:6px;">
@@ -2544,122 +2683,273 @@ function openMatchModal(matchId) {
         </div>
       </div>
 
-      <form id="matchUpdateForm">
-        <div class="score-editor-grid">
-          <div style="text-align:center;">
-            ${teamBadgeHtml(m.home_team)}
-            <div style="font-weight:800; margin-top:6px; font-size:0.9rem;">${esc(m.home_team ? m.home_team.name : 'TBD')}</div>
-          </div>
-          <div style="display:flex; align-items:center; gap:8px;">
-            <input class="score-input" type="number" name="home_score" min="0" value="${m.home_score ?? 0}" ${canEdit ? '' : 'disabled'} />
-            <span style="font-weight:800;">:</span>
-            <input class="score-input" type="number" name="away_score" min="0" value="${m.away_score ?? 0}" ${canEdit ? '' : 'disabled'} />
-          </div>
-          <div style="text-align:center;">
-            ${teamBadgeHtml(m.away_team)}
-            <div style="font-weight:800; margin-top:6px; font-size:0.9rem;">${esc(m.away_team ? m.away_team.name : 'TBD')}</div>
-          </div>
-        </div>
-
-        ${
-          m.stage === 'knockout'
-            ? `<div class="form-row">
-                <div class="field">
-                  <label>Penalti Tuan Rumah (jika seri)</label>
-                  <input class="input" type="number" name="home_penalty" min="0" value="${m.home_penalty ?? ''}" ${canEdit ? '' : 'disabled'} />
-                </div>
-                <div class="field">
-                  <label>Penalti Tamu (jika seri)</label>
-                  <input class="input" type="number" name="away_penalty" min="0" value="${m.away_penalty ?? ''}" ${canEdit ? '' : 'disabled'} />
-                </div>
-              </div>`
-            : ''
-        }
-
-        <div class="form-row">
-          <div class="field">
-            <label>Status</label>
-            <select class="input" name="status" ${canEdit ? '' : 'disabled'}>
-              <option value="scheduled" ${m.status === 'scheduled' ? 'selected' : ''}>Terjadwal</option>
-              <option value="live" ${m.status === 'live' ? 'selected' : ''}>LIVE (Berlangsung)</option>
-              <option value="finished" ${m.status === 'finished' ? 'selected' : ''}>Selesai</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>Lapangan / Venue</label>
-            <input class="input" name="venue" value="${esc(m.venue || '')}" ${editable ? '' : 'disabled'} />
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="field">
-            <label>Tanggal</label>
-            <input class="input" type="date" name="match_date" value="${esc(m.match_date || '')}" ${editable ? '' : 'disabled'} />
-          </div>
-          <div class="field">
-            <label>Jam</label>
-            <input class="input" type="time" name="match_time" value="${esc(m.match_time || '')}" ${editable ? '' : 'disabled'} />
-          </div>
-        </div>
-
-        ${canEdit ? `<button class="btn btn-primary" style="width:100%; margin-bottom:16px;" type="submit">Simpan Skor & Status</button>` : ''}
-      </form>
-
-      <div style="border-top:1px solid var(--border); padding-top:14px;">
-        <h4 style="margin:0 0 8px; font-size:0.92rem;">Catatan Kejadian (Gol, Assist, Kartu)</h4>
-        ${eventsHtml || `<div style="font-size:0.82rem; color:var(--text-muted); margin-bottom:10px;">Belum ada kejadian tercatat.</div>`}
-
-        ${
-          canEdit
-            ? `<form id="addEventForm" style="margin-top:12px; background:var(--surface-2); padding:12px; border-radius:10px; border:1px solid var(--border);">
-                <div class="form-row">
-                  <div class="field">
-                    <label>Tim</label>
-                    <select class="input" name="team_id" id="evTeamSelect">
-                      <option value="${m.home_team_id}">${esc(m.home_team.name)}</option>
-                      <option value="${m.away_team_id}">${esc(m.away_team.name)}</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label>Jenis Kejadian</label>
-                    <select class="input" name="event_type">
-                      <option value="goal">⚽ Gol</option>
-                      <option value="assist">🎯 Assist</option>
-                      <option value="yellow_card">🟨 Kartu Kuning</option>
-                      <option value="red_card">🟥 Kartu Merah</option>
-                      <option value="own_goal">🥅 Gol Bunuh Diri</option>
-                      <option value="mvp">⭐ MVP</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="form-row">
-                  <div class="field">
-                    <label>Pilih Pemain</label>
-                    <select class="input" name="player_id" id="evPlayerSelect">
-                      <option value="">-- Ketik nama manual --</option>
-                      ${playerOptionsForTeam(homeTeam)}
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label>Atau Nama Pemain & Menit</label>
-                    <div style="display:flex; gap:6px;">
-                      <input class="input" name="player_name" placeholder="Nama pemain" />
-                      <input class="input" type="number" name="minute" placeholder="Min" style="width:74px;" min="0" />
-                    </div>
-                  </div>
-                </div>
-                <label style="display:flex; align-items:center; gap:7px; font-size:0.82rem; margin-bottom:10px;">
-                  <input type="checkbox" name="update_score" checked />
-                  Otomatis tambah skor papan pertandingan jika mencatat Gol
-                </label>
-                <button class="btn btn-sm btn-primary" style="width:100%" type="submit">+ Catat Kejadian</button>
-              </form>`
-            : ''
-        }
+      <div class="modal-tabs" role="tablist">
+        <button class="modal-tab-btn ${activeModalTab === 'score' ? 'active' : ''}" data-match-tab="score" type="button">⚽ Skor &amp; Kejadian</button>
+        <button class="modal-tab-btn ${activeModalTab === 'time' ? 'active' : ''}" data-match-tab="time" type="button">⏱️ Waktu${esc(timeTabBadge)}</button>
       </div>
+
+      ${
+        activeModalTab === 'time'
+          ? `
+            <div class="score-editor-grid" style="margin-bottom:12px;">
+              <div style="text-align:center;">
+                ${teamBadgeHtml(m.home_team)}
+                <div style="font-weight:800; margin-top:6px; font-size:0.86rem;">${esc(m.home_team ? m.home_team.name : 'TBD')}</div>
+              </div>
+              <div style="font-weight:900; font-size:1.35rem; text-align:center;" data-match-modal-score="${m.id}">
+                ${m.status === 'scheduled' ? 'VS' : `${m.home_score ?? 0} : ${m.away_score ?? 0}`}
+              </div>
+              <div style="text-align:center;">
+                ${teamBadgeHtml(m.away_team)}
+                <div style="font-weight:800; margin-top:6px; font-size:0.86rem;">${esc(m.away_team ? m.away_team.name : 'TBD')}</div>
+              </div>
+            </div>
+
+            <div class="match-time-panel">
+              <div class="match-clock-big ${isTimerRunning ? 'running' : secLeft !== null && secLeft <= 0 ? 'expired' : ''}" data-match-clock-big="${m.id}">
+                ${secLeft === null ? '--:--' : formatMatchClock(secLeft)}
+              </div>
+              <div class="match-clock-sub" data-match-clock-sub="${m.id}">
+                ${esc(timeStatusSub)}
+              </div>
+
+              ${
+                canEdit
+                  ? `
+                    <div class="preset-mins-row">
+                      ${[10, 15, 20, 30, 45]
+                        .map((minVal) => `<button class="pill" data-preset-min="${minVal}" type="button">${minVal} mnt</button>`)
+                        .join('')}
+                    </div>
+                    <form id="matchTimerForm">
+                      <div class="form-row" style="text-align:left;">
+                        <div class="field">
+                          <label>Sisa Menit</label>
+                          <input class="input" type="number" name="minutes" id="timerInputMin" min="0" max="300" value="${inputMins}" />
+                        </div>
+                        <div class="field">
+                          <label>Detik</label>
+                          <input class="input" type="number" name="seconds" id="timerInputSec" min="0" max="59" value="${inputSecs}" />
+                        </div>
+                      </div>
+                      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                        <button class="btn btn-primary" id="btnToggleMatchTimer" type="button" style="flex:1; min-width:160px;">
+                          ${isTimerRunning ? '⏸️ Jeda Timer' : '▶ Mulai Hitung Mundur'}
+                        </button>
+                        <button class="btn" id="btnSaveMatchTimer" type="submit">💾 Simpan Waktu</button>
+                        ${secLeft !== null ? `<button class="btn btn-danger btn-sm" id="btnClearMatchTimer" type="button" style="color:#000000;">Hapus</button>` : ''}
+                      </div>
+                    </form>
+                  `
+                  : ''
+              }
+            </div>
+          `
+          : `
+            <form id="matchUpdateForm">
+              <div class="score-editor-grid">
+                <div style="text-align:center;">
+                  ${teamBadgeHtml(m.home_team)}
+                  <div style="font-weight:800; margin-top:6px; font-size:0.9rem;">${esc(m.home_team ? m.home_team.name : 'TBD')}</div>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <input class="score-input" type="number" name="home_score" min="0" value="${m.home_score ?? 0}" ${canEdit ? '' : 'disabled'} />
+                  <span style="font-weight:800;">:</span>
+                  <input class="score-input" type="number" name="away_score" min="0" value="${m.away_score ?? 0}" ${canEdit ? '' : 'disabled'} />
+                </div>
+                <div style="text-align:center;">
+                  ${teamBadgeHtml(m.away_team)}
+                  <div style="font-weight:800; margin-top:6px; font-size:0.9rem;">${esc(m.away_team ? m.away_team.name : 'TBD')}</div>
+                </div>
+              </div>
+
+              ${
+                secLeft !== null
+                  ? `<div style="display:flex; justify-content:center; margin:-4px 0 12px;">
+                      <button class="match-timer-pill ${isTimerRunning ? 'running' : secLeft <= 0 ? 'expired' : ''}" data-match-timer="${m.id}" data-jump-time-tab type="button" style="cursor:pointer;">
+                        ⏱️ ${esc(formatMatchRemainingLabel(m))}
+                      </button>
+                    </div>`
+                  : ''
+              }
+
+              ${
+                m.stage === 'knockout'
+                  ? `<div class="form-row">
+                      <div class="field">
+                        <label>Penalti Tuan Rumah (jika seri)</label>
+                        <input class="input" type="number" name="home_penalty" min="0" value="${m.home_penalty ?? ''}" ${canEdit ? '' : 'disabled'} />
+                      </div>
+                      <div class="field">
+                        <label>Penalti Tamu (jika seri)</label>
+                        <input class="input" type="number" name="away_penalty" min="0" value="${m.away_penalty ?? ''}" ${canEdit ? '' : 'disabled'} />
+                      </div>
+                    </div>`
+                  : ''
+              }
+
+              <div class="form-row">
+                <div class="field">
+                  <label>Status</label>
+                  <select class="input" name="status" ${canEdit ? '' : 'disabled'}>
+                    <option value="scheduled" ${m.status === 'scheduled' ? 'selected' : ''}>Terjadwal</option>
+                    <option value="live" ${m.status === 'live' ? 'selected' : ''}>LIVE (Berlangsung)</option>
+                    <option value="finished" ${m.status === 'finished' ? 'selected' : ''}>Selesai</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Lapangan / Venue</label>
+                  <input class="input" name="venue" value="${esc(m.venue || '')}" ${editable ? '' : 'disabled'} />
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label>Tanggal</label>
+                  <input class="input" type="date" name="match_date" value="${esc(m.match_date || '')}" ${editable ? '' : 'disabled'} />
+                </div>
+                <div class="field">
+                  <label>Jam</label>
+                  <input class="input" type="time" name="match_time" value="${esc(m.match_time || '')}" ${editable ? '' : 'disabled'} />
+                </div>
+              </div>
+
+              ${canEdit ? `<button class="btn btn-primary" style="width:100%; margin-bottom:16px;" type="submit">Simpan Skor & Status</button>` : ''}
+            </form>
+
+            <div style="border-top:1px solid var(--border); padding-top:14px;">
+              <h4 style="margin:0 0 8px; font-size:0.92rem;">Catatan Kejadian (Gol, Assist, Kartu)</h4>
+              ${eventsHtml || `<div style="font-size:0.82rem; color:var(--text-muted); margin-bottom:10px;">Belum ada kejadian tercatat.</div>`}
+
+              ${
+                canEdit
+                  ? `<form id="addEventForm" style="margin-top:12px; background:var(--surface-2); padding:12px; border-radius:10px; border:1px solid var(--border);">
+                      <div class="form-row">
+                        <div class="field">
+                          <label>Tim</label>
+                          <select class="input" name="team_id" id="evTeamSelect">
+                            <option value="${m.home_team_id}">${esc(m.home_team.name)}</option>
+                            <option value="${m.away_team_id}">${esc(m.away_team.name)}</option>
+                          </select>
+                        </div>
+                        <div class="field">
+                          <label>Jenis Kejadian</label>
+                          <select class="input" name="event_type">
+                            <option value="goal">⚽ Gol</option>
+                            <option value="assist">🎯 Assist</option>
+                            <option value="yellow_card">🟨 Kartu Kuning</option>
+                            <option value="red_card">🟥 Kartu Merah</option>
+                            <option value="own_goal">🥅 Gol Bunuh Diri</option>
+                            <option value="mvp">⭐ MVP</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div class="form-row">
+                        <div class="field">
+                          <label>Pilih Pemain</label>
+                          <select class="input" name="player_id" id="evPlayerSelect">
+                            <option value="">-- Ketik nama manual --</option>
+                            ${playerOptionsForTeam(homeTeam)}
+                          </select>
+                        </div>
+                        <div class="field">
+                          <label>Atau Nama Pemain & Menit</label>
+                          <div style="display:flex; gap:6px;">
+                            <input class="input" name="player_name" placeholder="Nama pemain" />
+                            <input class="input" type="number" name="minute" placeholder="Min" style="width:74px;" min="0" />
+                          </div>
+                        </div>
+                      </div>
+                      <label style="display:flex; align-items:center; gap:7px; font-size:0.82rem; margin-bottom:10px;">
+                        <input type="checkbox" name="update_score" checked />
+                        Otomatis tambah skor papan pertandingan jika mencatat Gol
+                      </label>
+                      <button class="btn btn-sm btn-primary" style="width:100%" type="submit">+ Catat Kejadian</button>
+                    </form>`
+                  : ''
+              }
+            </div>
+          `
+      }
     </div>
   `);
 
   document.getElementById('btnExportMatchCard')?.addEventListener('click', () => exportMatchPng(m));
+  document.querySelectorAll('[data-match-tab]').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => openMatchModal(m.id, tabBtn.dataset.matchTab));
+  });
+  document.querySelector('[data-jump-time-tab]')?.addEventListener('click', () => openMatchModal(m.id, 'time'));
+
+  const readTimerInputSeconds = () => {
+    const mins = Math.max(0, Number(document.getElementById('timerInputMin')?.value || 0));
+    const secs = Math.max(0, Math.min(59, Number(document.getElementById('timerInputSec')?.value || 0)));
+    return Math.round(mins * 60 + secs);
+  };
+
+  document.querySelectorAll('[data-preset-min]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mIn = document.getElementById('timerInputMin');
+      const sIn = document.getElementById('timerInputSec');
+      if (mIn) mIn.value = btn.dataset.presetMin;
+      if (sIn) sIn.value = '0';
+    });
+  });
+
+  document.getElementById('btnToggleMatchTimer')?.addEventListener('click', async () => {
+    try {
+      const targetSec = isTimerRunning ? getMatchRemainingSeconds(m) ?? readTimerInputSeconds() : readTimerInputSeconds();
+      if (!isTimerRunning && targetSec <= 0) {
+        showToast('Masukkan sisa menit lebih dari 0 terlebih dahulu');
+        return;
+      }
+      const nextStatus = !isTimerRunning && m.status === 'scheduled' ? 'live' : m.status;
+      state.bundle = await api(`/api/matches/${m.id}`, {
+        method: 'PATCH',
+        body: {
+          status: nextStatus,
+          remaining_seconds: targetSec,
+          timer_running: !isTimerRunning,
+        },
+      });
+      showToast(!isTimerRunning ? 'Timer pertandingan dimulai!' : 'Timer pertandingan dijeda');
+      render();
+      openMatchModal(m.id, 'time');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById('matchTimerForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const targetSec = readTimerInputSeconds();
+      state.bundle = await api(`/api/matches/${m.id}`, {
+        method: 'PATCH',
+        body: {
+          remaining_seconds: targetSec,
+          timer_running: isTimerRunning && targetSec > 0 && m.status === 'live',
+        },
+      });
+      showToast('Sisa waktu pertandingan disimpan!');
+      render();
+      openMatchModal(m.id, 'time');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById('btnClearMatchTimer')?.addEventListener('click', async () => {
+    try {
+      state.bundle = await api(`/api/matches/${m.id}`, {
+        method: 'PATCH',
+        body: { remaining_seconds: null, timer_running: false },
+      });
+      showToast('Waktu pertandingan dihapus');
+      render();
+      openMatchModal(m.id, 'time');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
   const evTeamSelect = document.getElementById('evTeamSelect');
   const evPlayerSelect = document.getElementById('evPlayerSelect');
@@ -2914,6 +3204,7 @@ async function loadTournament(id, opts = {}) {
   state.matchFilter = 'all';
   state.groupFilter = 'all';
   updateViewHistory('tournament', { id: Number(id) }, safeOpts);
+  ensureMatchClockTicker();
   render();
 }
 
@@ -3022,6 +3313,7 @@ async function init() {
       state.bundle = await api(`/api/public/${encodeURIComponent(targetCode)}`);
       state.view = 'tournament';
       state.activeTab = 'matches';
+      ensureMatchClockTicker();
       render();
       if (regCode && state.bundle.tournament.registration_open) {
         openSelfRegisterModal();

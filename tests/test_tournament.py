@@ -541,6 +541,73 @@ class ApiIntegrationTests(unittest.TestCase):
         elang_after = next(t for t in updated["teams"] if t["id"] == elang["id"])
         self.assertEqual(elang_after["logo_url"], sample_logo)
 
+    def test_match_timer_remaining_minutes(self) -> None:
+        status, created = self._req(
+            "POST",
+            "/api/tournaments",
+            {
+                "name": "Turnamen Timer",
+                "sport": "Futsal",
+                "format": "league",
+                "admin_pin": "5678",
+                "teams": ["Tim A", "Tim B"],
+                "auto_generate": True,
+            },
+        )
+        self.assertEqual(status, 201)
+        token = created["admin_token"]
+        mid = created["matches"][0]["id"]
+        self.assertIsNone(created["matches"][0]["live_remaining_seconds"])
+        self.assertFalse(created["matches"][0]["timer_running"])
+
+        status, updated = self._req(
+            "PATCH",
+            f"/api/matches/{mid}",
+            {"status": "live", "remaining_seconds": 900, "timer_running": True},
+            token=token,
+        )
+        self.assertEqual(status, 200)
+        m1 = updated["matches"][0]
+        self.assertTrue(m1["timer_running"])
+        self.assertIsNotNone(m1["live_remaining_seconds"])
+        self.assertGreater(m1["live_remaining_seconds"], 895)
+        self.assertLessEqual(m1["live_remaining_seconds"], 900)
+
+        # Updating score without timer payload must preserve running timer
+        status, updated_score = self._req(
+            "PATCH",
+            f"/api/matches/{mid}",
+            {"home_score": 2, "away_score": 1, "status": "live"},
+            token=token,
+        )
+        self.assertEqual(status, 200)
+        m2 = updated_score["matches"][0]
+        self.assertEqual(m2["home_score"], 2)
+        self.assertTrue(m2["timer_running"])
+        self.assertGreater(m2["live_remaining_seconds"], 895)
+
+        # Pausing timer preserves remaining seconds and stops timer_running
+        status, paused = self._req(
+            "PATCH",
+            f"/api/matches/{mid}",
+            {"timer_running": False},
+            token=token,
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(paused["matches"][0]["timer_running"])
+        self.assertIsNotNone(paused["matches"][0]["live_remaining_seconds"])
+
+        # Clearing timer resets live_remaining_seconds to None
+        status, cleared = self._req(
+            "PATCH",
+            f"/api/matches/{mid}",
+            {"remaining_seconds": None, "timer_running": False},
+            token=token,
+        )
+        self.assertEqual(status, 200)
+        self.assertIsNone(cleared["matches"][0]["live_remaining_seconds"])
+        self.assertFalse(cleared["matches"][0]["timer_running"])
+
 
 if __name__ == "__main__":
     unittest.main()

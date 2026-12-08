@@ -104,6 +104,8 @@ CREATE TABLE IF NOT EXISTS matches (
     match_time TEXT NOT NULL DEFAULT '',
     venue TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
+    remaining_seconds INTEGER,
+    timer_started_at REAL,
     FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
     FOREIGN KEY (home_team_id) REFERENCES teams(id) ON DELETE SET NULL,
     FOREIGN KEY (away_team_id) REFERENCES teams(id) ON DELETE SET NULL,
@@ -276,6 +278,8 @@ MYSQL_TABLE_STATEMENTS: list[str] = [
         match_time VARCHAR(32) NOT NULL DEFAULT '',
         venue VARCHAR(255) NOT NULL DEFAULT '',
         notes TEXT NULL,
+        remaining_seconds INT NULL,
+        timer_started_at DOUBLE NULL,
         INDEX idx_matches_tournament (tournament_id),
         CONSTRAINT fk_matches_tournament FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
         CONSTRAINT fk_matches_home_team FOREIGN KEY (home_team_id) REFERENCES teams(id) ON DELETE SET NULL,
@@ -660,6 +664,17 @@ def _init_mysql_db(db_path: str | None = None) -> None:
         }
         if "logo_url" not in tm_cols:
             conn.execute("ALTER TABLE teams ADD COLUMN logo_url MEDIUMTEXT NULL")
+        m_cols = {
+            row.get("COLUMN_NAME") or row.get("column_name")
+            for row in conn.execute(
+                "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'matches'",
+                (cfg["database"],),
+            ).fetchall()
+        }
+        if "remaining_seconds" not in m_cols:
+            conn.execute("ALTER TABLE matches ADD COLUMN remaining_seconds INT NULL")
+        if "timer_started_at" not in m_cols:
+            conn.execute("ALTER TABLE matches ADD COLUMN timer_started_at DOUBLE NULL")
 
 
 def init_db(db_path: str | None = None) -> None:
@@ -685,6 +700,11 @@ def init_db(db_path: str | None = None) -> None:
         tm_cols = {row["name"] for row in conn.execute("PRAGMA table_info(teams)").fetchall()}
         if "logo_url" not in tm_cols:
             conn.execute("ALTER TABLE teams ADD COLUMN logo_url TEXT NOT NULL DEFAULT ''")
+        m_cols = {row["name"] for row in conn.execute("PRAGMA table_info(matches)").fetchall()}
+        if "remaining_seconds" not in m_cols:
+            conn.execute("ALTER TABLE matches ADD COLUMN remaining_seconds INTEGER")
+        if "timer_started_at" not in m_cols:
+            conn.execute("ALTER TABLE matches ADD COLUMN timer_started_at REAL")
 
 
 def row_to_dict(row: Any) -> dict | None:
