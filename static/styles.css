@@ -1103,6 +1103,20 @@ table.standings tr.qualify td:first-child {
   }
 }
 
+.modal-backdrop.modal-backdrop-center {
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.modal-card.modal-card-compact {
+  width: 100%;
+  max-width: 290px;
+  padding: 16px 16px 14px;
+  border-radius: 16px;
+  text-align: center;
+}
+
 /* Toast */
 .toast {
   position: fixed;

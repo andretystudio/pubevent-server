@@ -66,24 +66,21 @@ function rearmExitGuardIfAtSentinel() {
 function openExitConfirmModal() {
   if (document.getElementById('exitConfirmCard')) return;
   closeDrawer();
-  showToast('Tekan Kembali sekali lagi atau pilih Keluar untuk menutup aplikasi', 2800);
   showModal(
     `
-    <div class="modal-card" id="exitConfirmCard" style="max-width:400px;">
-      <div class="modal-header">
-        <h3 class="modal-title">🚪 Keluar dari Aplikasi?</h3>
-        <button class="btn btn-sm" data-close-modal type="button">✕</button>
-      </div>
-      <p style="margin:0 0 16px; color:var(--text-muted); font-size:0.92rem; line-height:1.5;">
-        Apakah Anda yakin ingin keluar dari aplikasi <strong>PubEvent</strong>?
+    <div class="modal-card modal-card-compact" id="exitConfirmCard">
+      <div style="font-size:1.35rem; line-height:1; margin-bottom:6px;">🚪</div>
+      <h3 style="margin:0 0 6px; font-size:0.96rem; font-weight:800;">Keluar dari PubEvent?</h3>
+      <p style="margin:0 0 14px; color:var(--text-muted); font-size:0.82rem; line-height:1.45;">
+        Yakin ingin keluar dari aplikasi?
       </p>
-      <div style="display:flex; gap:10px;">
-        <button class="btn" id="btnCancelExitApp" type="button" style="flex:1;">Batal</button>
-        <button class="btn btn-danger" id="btnConfirmExitApp" type="button" style="flex:1;">Keluar</button>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-sm" id="btnCancelExitApp" type="button" style="flex:1; padding:8px 10px;">Batal</button>
+        <button class="btn btn-sm btn-danger" id="btnConfirmExitApp" type="button" style="flex:1; padding:8px 10px;">Keluar</button>
       </div>
     </div>
   `,
-    { onClose: rearmExitGuardIfAtSentinel }
+    { onClose: rearmExitGuardIfAtSentinel, backdropClass: 'modal-backdrop-center' }
   );
 
   document.getElementById('btnCancelExitApp')?.addEventListener('click', closeModal);
@@ -2030,7 +2027,8 @@ function closeModal() {
 function showModal(html, opts = {}) {
   modalOnCloseHandler = typeof opts.onClose === 'function' ? opts.onClose : null;
   const root = document.getElementById('modalRoot');
-  root.innerHTML = `<div class="modal-backdrop" id="modalBackdrop">${html}</div>`;
+  const backdropClass = opts.backdropClass ? `modal-backdrop ${opts.backdropClass}` : 'modal-backdrop';
+  root.innerHTML = `<div class="${backdropClass}" id="modalBackdrop">${html}</div>`;
   document.getElementById('modalBackdrop').addEventListener('click', (e) => {
     if (e.target.id === 'modalBackdrop') closeModal();
   });
