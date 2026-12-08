@@ -845,7 +845,7 @@ function renderTournamentsListView() {
   return `
     <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px;">
       <div>
-        <h2 style="margin:0; font-size:1.2rem; font-weight:800;">📋 Daftar Turnamen (${state.tournaments.length})</h2>
+        <h2 style="margin:0; font-size:1.2rem; font-weight:800;">📋 Turnamen (${state.tournaments.length})</h2>
         <div style="font-size:0.82rem; color:var(--text-muted);">Pilih turnamen untuk membuka jadwal, klasemen, bagan, dan skor.</div>
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
@@ -889,7 +889,7 @@ function renderEventsView() {
   return `
     <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px;">
       <div>
-        <h2 style="margin:0; font-size:1.2rem; font-weight:800;">🔥 Daftar Event (${(state.events || []).length})</h2>
+        <h2 style="margin:0; font-size:1.2rem; font-weight:800;">🔥 Event (${(state.events || []).length})</h2>
         <div style="font-size:0.82rem; color:var(--text-muted);">Kelola jadwal, nominal pendaftaran, lokasi, dan kontak penyelenggara event.</div>
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
@@ -1098,7 +1098,7 @@ function renderHomeView() {
     </section>
 
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-      <h2 style="margin:0; font-size:1.1rem; font-weight:800;">Daftar Turnamen (${state.tournaments.length})</h2>
+      <h2 style="margin:0; font-size:1.1rem; font-weight:800;">Turnamen (${state.tournaments.length})</h2>
     </div>
 
     ${
@@ -1111,7 +1111,7 @@ function renderHomeView() {
     }
 
     <div style="display:flex; justify-content:space-between; align-items:center; margin:20px 0 12px;">
-      <h2 style="margin:0; font-size:1.1rem; font-weight:800;">Daftar Event (${(state.events || []).length})</h2>
+      <h2 style="margin:0; font-size:1.1rem; font-weight:800;">Event (${(state.events || []).length})</h2>
     </div>
 
     ${
