@@ -203,8 +203,9 @@ def _create_broadcast_message(payload: dict[str, Any]) -> dict[str, Any]:
             res = _firebase_rtdb_request("POST", "pubevent_messages", record)
             msg_id = str((res or {}).get("name") or f"msg_{now_ms}")
             return {"id": msg_id, **record, "mode": "firebase"}
-        except Exception as exc:
-            raise ApiError(f"Gagal mengirim ke Firebase: {exc}", HTTPStatus.BAD_GATEWAY) from exc
+        except Exception:
+            # Fallback ke penyimpanan server bila Firebase Rules belum membuka pubevent_messages
+            pass
 
     msg_id = f"srv_{now_ms}_{secrets.token_hex(3)}"
     item = {"id": msg_id, **record}
@@ -222,9 +223,8 @@ def _delete_broadcast_message(msg_id: str) -> None:
     if fb["enabled"]:
         try:
             _firebase_rtdb_request("DELETE", f"pubevent_messages/{msg_id}")
-            return
-        except Exception as exc:
-            raise ApiError(f"Gagal menghapus pesan Firebase: {exc}", HTTPStatus.BAD_GATEWAY) from exc
+        except Exception:
+            pass
     with _MESSAGES_LOCK:
         _MESSAGES_FALLBACK[:] = [m for m in _MESSAGES_FALLBACK if m.get("id") != msg_id]
 

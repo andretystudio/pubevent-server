@@ -449,6 +449,14 @@ function openMessagesModal() {
 }
 
 let _serverPresenceStarted = false;
+let _serverMsgPollingStarted = false;
+function startServerMessagePolling() {
+  if (_serverMsgPollingStarted) return;
+  _serverMsgPollingStarted = true;
+  refreshServerMessages();
+  setInterval(refreshServerMessages, 25000);
+}
+
 function startServerPresenceFallback() {
   if (_serverPresenceStarted) return;
   _serverPresenceStarted = true;
@@ -473,9 +481,8 @@ function startServerPresenceFallback() {
   };
 
   ping();
-  refreshServerMessages();
+  startServerMessagePolling();
   setInterval(ping, 18000);
-  setInterval(refreshServerMessages, 25000);
   window.addEventListener('pagehide', () => {
     if (navigator.sendBeacon) {
       const blob = new Blob([JSON.stringify({ client_id: clientId, offline: true })], { type: 'application/json' });
@@ -545,7 +552,9 @@ async function initPresence() {
             ...(entry && typeof entry === 'object' ? entry : {}),
           }));
           handleIncomingMessages(list, 'firebase');
-        }, () => {});
+        }, () => {
+          startServerMessagePolling();
+        });
         return;
       }
     }
