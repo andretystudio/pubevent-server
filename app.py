@@ -11,14 +11,11 @@ import re
 import secrets
 import socket
 import sys
-import threading
-import time
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
-from urllib.request import Request as UrlRequest, urlopen
 
 from db import DbConnection, db_session, describe_db_target, get_db_backend, init_db, row_to_dict
 from tournament_engine import (
@@ -40,9 +37,6 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 FIREBASE_CONFIG_PATH = os.environ.get("PUBEVENT_FIREBASE_CONFIG") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "firebase_config.json"
 )
-_PRESENCE_TTL_SECONDS = 45.0
-_PRESENCE_LOCK = threading.Lock()
-_PRESENCE_STORE: dict[str, dict[str, Any]] = {}
 
 
 def _load_firebase_config() -> dict[str, Any]:
@@ -89,144 +83,9 @@ def _load_firebase_config() -> dict[str, Any]:
     enabled = bool(db_url.startswith("https://") or db_url.startswith("http://"))
     return {
         "enabled": enabled,
-        "mode": "firebase" if enabled else "server",
+        "mode": "firebase" if enabled else "disabled",
         "config": cfg if enabled else {},
     }
-
-
-def _snapshot_presence(now: float | None = None) -> dict[str, Any]:
-    """Prune stale clients and return active online presence summary."""
-    ts = time.monotonic() if now is None else now
-    cutoff = ts - _PRESENCE_TTL_SECONDS
-    by_platform = {"Web": 0, "Android": 0, "iOS": 0}
-    with _PRESENCE_LOCK:
-        stale_keys = [k for k, v in _PRESENCE_STORE.items() if v.get("last_seen", 0.0) < cutoff]
-        for k in stale_keys:
-            _PRESENCE_STORE.pop(k, None)
-        for item in _PRESENCE_STORE.values():
-            plat = item.get("platform") or "Web"
-            if plat not in by_platform:
-                plat = "Web"
-            by_platform[plat] += 1
-        online_count = len(_PRESENCE_STORE)
-    return {"online_count": online_count, "by_platform": by_platform, "mode": "server"}
-
-
-_MESSAGES_LOCK = threading.Lock()
-_MESSAGES_FALLBACK: list[dict[str, Any]] = []
-
-
-def _get_broadcast_admin_pin() -> str:
-    return (os.environ.get("PUBEVENT_ADMIN_PIN") or "").strip()
-
-
-def _make_broadcast_admin_token(pin: str) -> str:
-    return hmac.new(pin.encode("utf-8"), b"pubevent-broadcast-admin", hashlib.sha256).hexdigest()
-
-
-def _require_broadcast_admin(req_token: str, payload: dict[str, Any] | None = None) -> str:
-    pin = _get_broadcast_admin_pin()
-    if not pin:
-        raise ApiError("PIN Admin pesan belum diatur di server (PUBEVENT_ADMIN_PIN).", HTTPStatus.FORBIDDEN)
-    expected_tok = _make_broadcast_admin_token(pin)
-    if req_token and hmac.compare_digest(req_token, expected_tok):
-        return expected_tok
-    req_pin = ((payload or {}).get("pin") or "").strip()
-    if req_pin and hmac.compare_digest(req_pin, pin):
-        return expected_tok
-    raise ApiError("PIN Admin salah. Silakan masukkan PIN Admin pesan yang benar.", HTTPStatus.FORBIDDEN)
-
-
-def _firebase_rtdb_request(method: str, node_path: str, payload: dict[str, Any] | None = None) -> Any:
-    fb = _load_firebase_config()
-    if not fb["enabled"]:
-        return None
-    base_url = fb["config"]["databaseURL"].rstrip("/")
-    clean_node = node_path.strip("/")
-    secret = (os.environ.get("FIREBASE_DATABASE_SECRET") or "").strip()
-    qs = f"?auth={secret}" if secret else ""
-    url = f"{base_url}/{clean_node}.json{qs}"
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-    headers = {"Content-Type": "application/json"} if data is not None else {}
-    req = UrlRequest(url, data=data, headers=headers, method=method)
-    with urlopen(req, timeout=8) as resp:
-        raw = resp.read().decode("utf-8").strip()
-        return json.loads(raw) if raw else None
-
-
-def _list_broadcast_messages() -> dict[str, Any]:
-    fb = _load_firebase_config()
-    if fb["enabled"]:
-        try:
-            raw = _firebase_rtdb_request("GET", "pubevent_messages")
-            items: list[dict[str, Any]] = []
-            if isinstance(raw, dict):
-                for msg_id, entry in raw.items():
-                    if isinstance(entry, dict):
-                        items.append({
-                            "id": str(msg_id),
-                            "title": str(entry.get("title") or "Pengumuman"),
-                            "body": str(entry.get("body") or ""),
-                            "target": str(entry.get("target") or "all"),
-                            "sender": str(entry.get("sender") or "Admin"),
-                            "createdAt": int(entry.get("createdAt") or 0),
-                        })
-            items.sort(key=lambda x: x["createdAt"], reverse=True)
-            return {"messages": items[:50], "mode": "firebase"}
-        except Exception:
-            pass
-    with _MESSAGES_LOCK:
-        items = sorted(_MESSAGES_FALLBACK, key=lambda x: int(x.get("createdAt") or 0), reverse=True)
-    return {"messages": items[:50], "mode": "server"}
-
-
-def _create_broadcast_message(payload: dict[str, Any]) -> dict[str, Any]:
-    title = (payload.get("title") or "").strip()[:120] or "Pengumuman PubEvent"
-    body = (payload.get("body") or "").strip()[:1000]
-    if not body:
-        raise ApiError("Isi pesan wajib diisi")
-    target = (payload.get("target") or "all").strip()
-    if target not in ("all", "Web", "Android", "iOS"):
-        target = "all"
-    sender = (payload.get("sender") or "Admin PubEvent").strip()[:80]
-    now_ms = int(time.time() * 1000)
-    record: dict[str, Any] = {
-        "title": title,
-        "body": body,
-        "target": target,
-        "sender": sender,
-        "createdAt": now_ms,
-    }
-    fb = _load_firebase_config()
-    if fb["enabled"]:
-        try:
-            res = _firebase_rtdb_request("POST", "pubevent_messages", record)
-            msg_id = str((res or {}).get("name") or f"msg_{now_ms}")
-            return {"id": msg_id, **record, "mode": "firebase"}
-        except Exception:
-            # Fallback ke penyimpanan server bila Firebase Rules belum membuka pubevent_messages
-            pass
-
-    msg_id = f"srv_{now_ms}_{secrets.token_hex(3)}"
-    item = {"id": msg_id, **record}
-    with _MESSAGES_LOCK:
-        _MESSAGES_FALLBACK.append(item)
-        if len(_MESSAGES_FALLBACK) > 100:
-            del _MESSAGES_FALLBACK[:-100]
-    return {**item, "mode": "server"}
-
-
-def _delete_broadcast_message(msg_id: str) -> None:
-    if not re.fullmatch(r"[A-Za-z0-9_\-]+", msg_id):
-        raise ApiError("ID pesan tidak valid")
-    fb = _load_firebase_config()
-    if fb["enabled"]:
-        try:
-            _firebase_rtdb_request("DELETE", f"pubevent_messages/{msg_id}")
-        except Exception:
-            pass
-    with _MESSAGES_LOCK:
-        _MESSAGES_FALLBACK[:] = [m for m in _MESSAGES_FALLBACK if m.get("id") != msg_id]
 
 
 class ApiError(Exception):
@@ -706,56 +565,6 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
         try:
             if method == "GET" and path == "/api/firebase-config":
                 self._send_json(_load_firebase_config())
-                return
-
-            if method == "GET" and path == "/api/presence":
-                self._send_json(_snapshot_presence())
-                return
-
-            if method == "POST" and path == "/api/presence":
-                payload = self._read_json()
-                client_id = (payload.get("client_id") or "").strip()[:64]
-                if client_id:
-                    now_ts = time.monotonic()
-                    if payload.get("offline"):
-                        with _PRESENCE_LOCK:
-                            _PRESENCE_STORE.pop(client_id, None)
-                    else:
-                        plat = (payload.get("platform") or "Web").strip()
-                        if plat not in ("Web", "Android", "iOS"):
-                            plat = "Web"
-                        page = (payload.get("page") or "home").strip()[:40]
-                        with _PRESENCE_LOCK:
-                            _PRESENCE_STORE[client_id] = {
-                                "platform": plat,
-                                "page": page,
-                                "last_seen": now_ts,
-                            }
-                self._send_json(_snapshot_presence())
-                return
-
-            if method == "GET" and path == "/api/messages":
-                self._send_json(_list_broadcast_messages())
-                return
-
-            if method == "POST" and path == "/api/messages/unlock":
-                payload = self._read_json()
-                token = _require_broadcast_admin(req_token, payload)
-                self._send_json({"ok": True, "admin_token": token})
-                return
-
-            if method == "POST" and path == "/api/messages":
-                payload = self._read_json()
-                _require_broadcast_admin(req_token, payload)
-                created_msg = _create_broadcast_message(payload)
-                self._send_json({"ok": True, "message": created_msg}, HTTPStatus.CREATED)
-                return
-
-            m_msg_del = re.fullmatch(r"/api/messages/([A-Za-z0-9_\-]+)", path)
-            if m_msg_del and method == "DELETE":
-                _require_broadcast_admin(req_token)
-                _delete_broadcast_message(m_msg_del.group(1))
-                self._send_json({"ok": True, "deleted": m_msg_del.group(1)})
                 return
 
             with db_session(self.db_path) as conn:

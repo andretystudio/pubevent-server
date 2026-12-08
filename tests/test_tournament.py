@@ -485,40 +485,16 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(deleted["ok"])
 
-    def test_firebase_config_and_presence_api(self) -> None:
-        status, fb = self._req("GET", "/api/firebase-config")
-        self.assertEqual(status, 200)
-        self.assertIn("enabled", fb)
-        self.assertIn("mode", fb)
-
-        status, p1 = self._req(
-            "POST",
-            "/api/presence",
-            {"client_id": "test-web-1", "platform": "Web", "page": "home"},
-        )
-        self.assertEqual(status, 200)
-        self.assertGreaterEqual(p1["online_count"], 1)
-
-        status, p2 = self._req(
-            "POST",
-            "/api/presence",
-            {"client_id": "test-and-1", "platform": "Android", "page": "home"},
-        )
-        self.assertEqual(status, 200)
-        self.assertGreaterEqual(p2["by_platform"]["Web"], 1)
-        self.assertGreaterEqual(p2["by_platform"]["Android"], 1)
-
-        status, p_off = self._req(
-            "POST",
-            "/api/presence",
-            {"client_id": "test-and-1", "offline": True},
-        )
-        self.assertEqual(status, 200)
-        self._req("POST", "/api/presence", {"client_id": "test-web-1", "offline": True})
-
+    def test_firebase_config_api(self) -> None:
         old_url = os.environ.get("FIREBASE_DATABASE_URL")
-        os.environ["FIREBASE_DATABASE_URL"] = "https://pubevent-test-default-rtdb.firebaseio.com/"
+        os.environ.pop("FIREBASE_DATABASE_URL", None)
         try:
+            status, fb = self._req("GET", "/api/firebase-config")
+            self.assertEqual(status, 200)
+            self.assertFalse(fb["enabled"])
+            self.assertEqual(fb["mode"], "disabled")
+
+            os.environ["FIREBASE_DATABASE_URL"] = "https://pubevent-test-default-rtdb.firebaseio.com/"
             status, fb_on = self._req("GET", "/api/firebase-config")
             self.assertEqual(status, 200)
             self.assertTrue(fb_on["enabled"])
@@ -529,46 +505,6 @@ class ApiIntegrationTests(unittest.TestCase):
                 os.environ.pop("FIREBASE_DATABASE_URL", None)
             else:
                 os.environ["FIREBASE_DATABASE_URL"] = old_url
-
-    def test_broadcast_messages_api(self) -> None:
-        from urllib.error import HTTPError
-
-        old_pin = os.environ.get("PUBEVENT_ADMIN_PIN")
-        old_fb = os.environ.get("FIREBASE_DATABASE_URL")
-        os.environ["PUBEVENT_ADMIN_PIN"] = "778899"
-        os.environ.pop("FIREBASE_DATABASE_URL", None)
-        try:
-            with self.assertRaises(HTTPError) as ctx:
-                self._req("POST", "/api/messages/unlock", {"pin": "000000"})
-            self.assertEqual(ctx.exception.code, 403)
-
-            status, unlocked = self._req("POST", "/api/messages/unlock", {"pin": "778899"})
-            self.assertEqual(status, 200)
-            tok = unlocked["admin_token"]
-
-            status, created = self._req(
-                "POST",
-                "/api/messages",
-                {"title": "Jadwal Final", "body": "Kick-off dimajukan jam 19:00", "target": "all"},
-                token=tok,
-            )
-            self.assertEqual(status, 201)
-            msg_id = created["message"]["id"]
-
-            status, listed = self._req("GET", "/api/messages")
-            self.assertEqual(status, 200)
-            self.assertTrue(any(m["id"] == msg_id and m["title"] == "Jadwal Final" for m in listed["messages"]))
-
-            status, deleted = self._req("DELETE", f"/api/messages/{msg_id}", token=tok)
-            self.assertEqual(status, 200)
-            self.assertTrue(deleted["ok"])
-        finally:
-            if old_pin is None:
-                os.environ.pop("PUBEVENT_ADMIN_PIN", None)
-            else:
-                os.environ["PUBEVENT_ADMIN_PIN"] = old_pin
-            if old_fb is not None:
-                os.environ["FIREBASE_DATABASE_URL"] = old_fb
 
 
 if __name__ == "__main__":
