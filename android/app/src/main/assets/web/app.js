@@ -38,9 +38,68 @@ const state = {
 };
 
 let hasHomeHistoryEntry = false;
+let hasUserInteracted = false;
+let exitSentinelArmed = false;
 
 function getAppBaseUrl() {
   return window.location.pathname + window.location.search;
+}
+
+function armBrowserExitGuard() {
+  if (window.PubEventNative || exitSentinelArmed || state.publicCodeLock) return;
+  if (!hasUserInteracted || !window.history || !window.history.pushState) return;
+  const cur = window.history.state;
+  if (cur && cur.view && cur.view !== 'home') return;
+  exitSentinelArmed = true;
+  const baseUrl = getAppBaseUrl();
+  window.history.replaceState({ view: 'exit-sentinel' }, '', baseUrl);
+  window.history.pushState({ view: 'home' }, '', baseUrl);
+  hasHomeHistoryEntry = true;
+}
+
+function rearmExitGuardIfAtSentinel() {
+  if (!window.PubEventNative && !state.publicCodeLock && window.history?.state?.view === 'exit-sentinel') {
+    window.history.pushState({ view: 'home' }, '', getAppBaseUrl());
+  }
+}
+
+function openExitConfirmModal() {
+  if (document.getElementById('exitConfirmCard')) return;
+  closeDrawer();
+  showToast('Tekan Kembali sekali lagi atau pilih Keluar untuk menutup aplikasi', 2800);
+  showModal(
+    `
+    <div class="modal-card" id="exitConfirmCard" style="max-width:400px;">
+      <div class="modal-header">
+        <h3 class="modal-title">🚪 Keluar dari Aplikasi?</h3>
+        <button class="btn btn-sm" data-close-modal type="button">✕</button>
+      </div>
+      <p style="margin:0 0 16px; color:var(--text-muted); font-size:0.92rem; line-height:1.5;">
+        Apakah Anda yakin ingin keluar dari aplikasi <strong>PubEvent</strong>?
+      </p>
+      <div style="display:flex; gap:10px;">
+        <button class="btn" id="btnCancelExitApp" type="button" style="flex:1;">Batal</button>
+        <button class="btn btn-danger" id="btnConfirmExitApp" type="button" style="flex:1;">Keluar</button>
+      </div>
+    </div>
+  `,
+    { onClose: rearmExitGuardIfAtSentinel }
+  );
+
+  document.getElementById('btnCancelExitApp')?.addEventListener('click', closeModal);
+  document.getElementById('btnConfirmExitApp')?.addEventListener('click', () => {
+    modalOnCloseHandler = null;
+    document.getElementById('modalRoot').innerHTML = '';
+    if (window.PubEventNative && typeof window.PubEventNative.exitApp === 'function') {
+      window.PubEventNative.exitApp();
+      return;
+    }
+    if (window.history?.state?.view === 'exit-sentinel') {
+      window.history.back();
+    } else {
+      window.close();
+    }
+  });
 }
 
 function updateViewHistory(view, extra = {}, opts = {}) {
@@ -51,13 +110,14 @@ function updateViewHistory(view, extra = {}, opts = {}) {
     if (!window.history.state || window.history.state.view !== 'home' || window.location.hash) {
       window.history.replaceState({ view: 'home' }, '', baseUrl);
     }
+    armBrowserExitGuard();
     return;
   }
   const hash = view === 'tournament' && extra.id ? `#tournament-${Number(extra.id)}` : `#${view}`;
   const nextState = { view, ...extra };
   const nextUrl = `${baseUrl}${hash}`;
   const cur = window.history.state;
-  if (cur && cur.view && cur.view !== 'home') {
+  if (cur && cur.view && cur.view !== 'home' && cur.view !== 'exit-sentinel') {
     window.history.replaceState(nextState, '', nextUrl);
   } else {
     if (!hasHomeHistoryEntry) {
@@ -84,12 +144,21 @@ window.handleNativeBackPress = function () {
     closeDrawer();
     return '1';
   }
+  if (document.getElementById('exitConfirmCard')) {
+    modalOnCloseHandler = null;
+    document.getElementById('modalRoot').innerHTML = '';
+    return '0';
+  }
   if (document.querySelector('#modalRoot .modal-backdrop')) {
     closeModal();
     return '1';
   }
   if (!state.publicCodeLock && state.view && state.view !== 'home') {
     navigateToHome();
+    return '1';
+  }
+  if (!state.publicCodeLock) {
+    openExitConfirmModal();
     return '1';
   }
   return '0';
@@ -1949,11 +2018,17 @@ async function handleGenerateFixtures() {
   }
 }
 
+let modalOnCloseHandler = null;
+
 function closeModal() {
   document.getElementById('modalRoot').innerHTML = '';
+  const cb = modalOnCloseHandler;
+  modalOnCloseHandler = null;
+  if (typeof cb === 'function') cb();
 }
 
-function showModal(html) {
+function showModal(html, opts = {}) {
+  modalOnCloseHandler = typeof opts.onClose === 'function' ? opts.onClose : null;
   const root = document.getElementById('modalRoot');
   root.innerHTML = `<div class="modal-backdrop" id="modalBackdrop">${html}</div>`;
   document.getElementById('modalBackdrop').addEventListener('click', (e) => {
@@ -2849,6 +2924,14 @@ window.addEventListener('popstate', (event) => {
   closeModal();
   if (state.publicCodeLock) return;
   const st = event.state || {};
+  if (st.view === 'exit-sentinel') {
+    if (state.view !== 'home') {
+      loadHome({ skipHistory: true }).then(() => openExitConfirmModal());
+    } else {
+      openExitConfirmModal();
+    }
+    return;
+  }
   if (st.view === 'tournament' && st.id) {
     loadTournament(st.id, { skipHistory: true }).catch(() => loadHome({ skipHistory: true }));
   } else if (st.view === 'tournaments') {
@@ -2856,7 +2939,7 @@ window.addEventListener('popstate', (event) => {
   } else if (st.view === 'events') {
     loadEventsView({ skipHistory: true }).catch(() => loadHome({ skipHistory: true }));
   } else {
-    loadHome({ skipHistory: true });
+    loadHome({ skipHistory: true }).then(() => armBrowserExitGuard());
   }
 });
 
@@ -2870,6 +2953,12 @@ async function init() {
   document.getElementById('btnDrawerToggle')?.addEventListener('click', openDrawer);
   document.getElementById('btnDrawerClose')?.addEventListener('click', closeDrawer);
   document.getElementById('drawerBackdrop')?.addEventListener('click', closeDrawer);
+  const markUserInteraction = () => {
+    hasUserInteracted = true;
+    armBrowserExitGuard();
+  };
+  document.addEventListener('pointerdown', markUserInteraction, { passive: true });
+  document.addEventListener('keydown', markUserInteraction, { passive: true });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeDrawer();
   });

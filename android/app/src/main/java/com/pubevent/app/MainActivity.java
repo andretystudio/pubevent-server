@@ -402,6 +402,20 @@ public class MainActivity extends Activity {
         webView.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }
 
+    private void showExitConfirmDialog() {
+        new AlertDialog.Builder(this)
+            .setTitle("Keluar dari PubEvent?")
+            .setMessage("Apakah Anda yakin ingin keluar dari aplikasi?")
+            .setPositiveButton("Keluar", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                    finish();
+                }
+            })
+            .setNegativeButton("Batal", null)
+            .show();
+    }
+
     @Override
     public void onBackPressed() {
         if (webView == null) {
@@ -409,7 +423,7 @@ public class MainActivity extends Activity {
             return;
         }
         webView.evaluateJavascript(
-            "(function(){if(typeof window.handleNativeBackPress==='function'){return window.handleNativeBackPress();}var d=document.getElementById('appDrawer');if(d&&d.classList.contains('open')){var dc=document.getElementById('btnDrawerClose');if(dc)dc.click();else d.classList.remove('open');return '1';}var m=document.querySelector('#modalRoot .modal-backdrop');if(m){var b=m.querySelector('[data-close-modal]');if(b)b.click();else m.remove();return '1';}var h=document.getElementById('btnBackHome')||document.getElementById('btnToursBackHome')||document.getElementById('btnEventsBackHome');if(h&&!h.classList.contains('hidden')){h.click();return '1';}return '0';})()",
+            "(function(){if(typeof window.handleNativeBackPress==='function'){return window.handleNativeBackPress();}var d=document.getElementById('appDrawer');if(d&&d.classList.contains('open')){var dc=document.getElementById('btnDrawerClose');if(dc)dc.click();else d.classList.remove('open');return '1';}var m=document.querySelector('#modalRoot .modal-backdrop');if(m){var b=m.querySelector('[data-close-modal]');if(b)b.click();else m.remove();return '1';}var h=document.getElementById('btnBackHome')||document.getElementById('btnToursBackHome')||document.getElementById('btnEventsBackHome');if(h&&!h.classList.contains('hidden')){h.click();return '1';}return '2';})()",
             new ValueCallback<String>() {
                 @Override
                 public void onReceiveValue(String value) {
@@ -423,7 +437,7 @@ public class MainActivity extends Activity {
                     if (webView.canGoBack()) {
                         webView.goBack();
                     } else {
-                        MainActivity.super.onBackPressed();
+                        showExitConfirmDialog();
                     }
                 }
             }
@@ -628,6 +642,16 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     showConnectionDialog();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void exitApp() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    finish();
                 }
             });
         }
