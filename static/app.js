@@ -40,6 +40,12 @@ const state = {
     byPlatform: { Web: 1, Android: 0, iOS: 0 },
     mode: 'server',
   },
+  messages: {
+    list: [],
+    unread: 0,
+    mode: 'server',
+    adminToken: localStorage.getItem('pubevent_msg_admin_token') || '',
+  },
   theme: localStorage.getItem('copakita_theme') || 'light',
 };
 
@@ -161,6 +167,287 @@ function loadExternalScript(src) {
   });
 }
 
+let _msgInitialLoaded = false;
+let _seenMsgIds = new Set();
+
+function formatMsgTime(tsMs) {
+  if (!tsMs) return '';
+  try {
+    return new Date(Number(tsMs)).toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function updateMessageBadge() {
+  const badge = document.getElementById('msgUnreadBadge');
+  if (!badge) return;
+  const n = Number(state.messages.unread || 0);
+  badge.textContent = n > 99 ? '99+' : String(n);
+  badge.classList.toggle('hidden', n <= 0);
+}
+
+function showLiveMessageBanner(msg) {
+  document.querySelectorAll('.live-msg-banner').forEach((el) => el.remove());
+  const banner = document.createElement('div');
+  banner.className = 'live-msg-banner';
+  banner.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <strong style="color:var(--primary); font-size:0.92rem;">📢 ${esc(msg.title || 'Pengumuman')}</strong>
+      <button class="btn btn-sm" type="button" id="btnCloseLiveBanner" style="padding:2px 8px;">✕</button>
+    </div>
+    <div style="font-size:0.86rem; line-height:1.45;">${esc(msg.body || '')}</div>
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; font-size:0.74rem; color:var(--text-muted);">
+      <span>Dari: ${esc(msg.sender || 'Admin')}</span>
+      <button class="btn btn-primary btn-sm" type="button" id="btnOpenInboxFromBanner" style="padding:4px 10px;">Lihat Semua</button>
+    </div>
+  `;
+  document.body.appendChild(banner);
+  banner.querySelector('#btnCloseLiveBanner')?.addEventListener('click', () => banner.remove());
+  banner.querySelector('#btnOpenInboxFromBanner')?.addEventListener('click', () => {
+    banner.remove();
+    openMessagesModal();
+  });
+  setTimeout(() => {
+    if (banner.parentNode) banner.remove();
+  }, 12000);
+
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    try {
+      new Notification(msg.title || 'Pengumuman PubEvent', {
+        body: msg.body || '',
+        icon: '/apple-touch-icon.png',
+      });
+    } catch (_) {}
+  }
+}
+
+function handleIncomingMessages(rawList, mode) {
+  const myPlat = detectClientPlatform();
+  const filtered = (rawList || [])
+    .filter((m) => m && m.body && (!m.target || m.target === 'all' || m.target === myPlat))
+    .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+
+  state.messages.list = filtered;
+  state.messages.mode = mode || 'server';
+
+  const lastSeen = Number(localStorage.getItem('pubevent_last_seen_msg_ts') || '0');
+  state.messages.unread = filtered.filter((m) => Number(m.createdAt || 0) > lastSeen).length;
+  updateMessageBadge();
+
+  if (!_msgInitialLoaded) {
+    _msgInitialLoaded = true;
+    filtered.forEach((m) => _seenMsgIds.add(String(m.id)));
+  } else {
+    const brandNew = filtered.filter((m) => !_seenMsgIds.has(String(m.id)));
+    brandNew.forEach((m) => _seenMsgIds.add(String(m.id)));
+    if (brandNew.length > 0) {
+      showLiveMessageBanner(brandNew[0]);
+    }
+  }
+
+  const listWrap = document.getElementById('messagesListWrap');
+  if (listWrap) {
+    listWrap.innerHTML = renderMessagesListHtml();
+    bindMessageDeleteButtons();
+  }
+}
+
+function renderMessagesListHtml() {
+  const msgs = state.messages.list || [];
+  if (!msgs.length) {
+    return '<div style="font-size:0.84rem; color:var(--text-muted); padding:10px 0;">Belum ada pesan atau pengumuman dari panitia.</div>';
+  }
+  const canDelete = Boolean(state.messages.adminToken);
+  return msgs
+    .map(
+      (m) => `
+      <div class="msg-list-card">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+          <strong style="font-size:0.9rem;">${esc(m.title || 'Pengumuman')}</strong>
+          <span style="font-size:0.72rem; color:var(--text-muted); white-space:nowrap;">${esc(formatMsgTime(m.createdAt))}</span>
+        </div>
+        <div style="font-size:0.84rem; margin-top:4px; white-space:pre-wrap; line-height:1.45;">${esc(m.body || '')}</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px; font-size:0.74rem; color:var(--text-muted);">
+          <span>Dari: ${esc(m.sender || 'Admin')} • Target: ${esc(m.target === 'all' ? 'Semua User' : m.target)}</span>
+          ${canDelete ? `<button class="btn btn-sm btn-danger" data-del-msg-id="${esc(m.id)}" type="button" style="padding:2px 8px; font-size:0.72rem;">Hapus</button>` : ''}
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+function bindMessageDeleteButtons() {
+  document.querySelectorAll('[data-del-msg-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.delMsgId;
+      if (!id) return;
+      try {
+        await fetch(`/api/messages/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers: { 'X-Admin-Token': state.messages.adminToken || '' },
+        }).then(async (r) => {
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.error || 'Gagal menghapus pesan');
+        });
+        state.messages.list = state.messages.list.filter((m) => String(m.id) !== String(id));
+        const listWrap = document.getElementById('messagesListWrap');
+        if (listWrap) {
+          listWrap.innerHTML = renderMessagesListHtml();
+          bindMessageDeleteButtons();
+        }
+        showToast('Pesan dihapus.');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+}
+
+function markAllMessagesRead() {
+  const newest = (state.messages.list || []).reduce((acc, m) => Math.max(acc, Number(m.createdAt || 0)), Date.now());
+  localStorage.setItem('pubevent_last_seen_msg_ts', String(newest));
+  state.messages.unread = 0;
+  updateMessageBadge();
+}
+
+async function refreshServerMessages() {
+  try {
+    const res = await api('/api/messages');
+    handleIncomingMessages(res.messages || [], res.mode || 'server');
+  } catch (_) {}
+}
+
+function openMessagesModal() {
+  markAllMessagesRead();
+  if (state.messages.mode !== 'firebase') {
+    refreshServerMessages();
+  }
+  const hasNotifApi = typeof Notification !== 'undefined';
+  const notifState = hasNotifApi ? Notification.permission : 'unsupported';
+  const notifBtnHtml =
+    hasNotifApi && notifState !== 'granted'
+      ? `<button class="btn btn-sm" id="btnEnableBrowserNotif" type="button">🔔 Aktifkan Notifikasi</button>`
+      : '';
+
+  const isAdmin = Boolean(state.messages.adminToken);
+  const modeLabel =
+    state.messages.mode === 'firebase' ? 'Firebase Realtime Messaging (Aktif)' : 'Server Messaging';
+
+  showModal(`
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">📢 Pesan &amp; Pengumuman</h3>
+        <button class="btn btn-sm" data-close-modal type="button">✕</button>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+        <span style="font-size:0.76rem; color:var(--text-muted);">Saluran: <strong>${esc(modeLabel)}</strong></span>
+        ${notifBtnHtml}
+      </div>
+      <div id="messagesListWrap" style="max-height:260px; overflow-y:auto; margin-bottom:12px;">
+        ${renderMessagesListHtml()}
+      </div>
+      <div class="card" style="background:var(--surface-2); padding:12px; border:1px solid var(--border);">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <strong style="font-size:0.86rem;">✉️ Kirim Pesan ke User (Admin)</strong>
+          ${isAdmin ? '<span style="font-size:0.74rem; color:var(--primary); font-weight:700;">Admin Aktif</span>' : ''}
+        </div>
+        ${
+          isAdmin
+            ? `
+            <form id="broadcastMsgForm" style="margin-top:10px; display:flex; flex-direction:column; gap:8px;">
+              <input class="input" name="title" placeholder="Judul pengumuman (contoh: Info Jadwal)" maxlength="120" />
+              <textarea class="input" name="body" rows="3" placeholder="Tulis pesan untuk semua user yang membuka web/app..." required maxlength="1000"></textarea>
+              <div style="display:flex; gap:8px;">
+                <select class="input" name="target" style="flex:1;">
+                  <option value="all">Semua User</option>
+                  <option value="Web">User Web</option>
+                  <option value="Android">User Android</option>
+                  <option value="iOS">User iOS</option>
+                </select>
+                <button class="btn btn-primary" type="submit">📤 Kirim</button>
+              </div>
+            </form>`
+            : `
+            <form id="unlockMsgAdminForm" style="margin-top:8px; display:flex; gap:8px;">
+              <input class="input" name="pin" type="password" inputmode="numeric" placeholder="Masukkan PIN Admin" required style="flex:1;" />
+              <button class="btn btn-primary btn-sm" type="submit">Masuk</button>
+            </form>`
+        }
+      </div>
+    </div>
+  `);
+
+  bindMessageDeleteButtons();
+
+  document.getElementById('btnEnableBrowserNotif')?.addEventListener('click', async () => {
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') {
+        showToast('Notifikasi browser diaktifkan!');
+        openMessagesModal();
+      } else {
+        showToast('Izin notifikasi belum diberikan.', true);
+      }
+    } catch (_) {}
+  });
+
+  document.getElementById('unlockMsgAdminForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pin = new FormData(e.target).get('pin');
+    try {
+      const res = await api('/api/messages/unlock', { method: 'POST', body: { pin } });
+      state.messages.adminToken = res.admin_token || '';
+      localStorage.setItem('pubevent_msg_admin_token', state.messages.adminToken);
+      showToast('Mode Admin pesan aktif!');
+      openMessagesModal();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById('broadcastMsgForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      const res = await fetch('/api/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Token': state.messages.adminToken || '',
+        },
+        body: JSON.stringify({
+          title: fd.get('title'),
+          body: fd.get('body'),
+          target: fd.get('target'),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (res.status === 403) {
+          state.messages.adminToken = '';
+          localStorage.removeItem('pubevent_msg_admin_token');
+        }
+        throw new Error(data.error || 'Gagal mengirim pesan');
+      }
+      if (data.message) {
+        _seenMsgIds.add(String(data.message.id));
+        handleIncomingMessages([data.message, ...state.messages.list], state.messages.mode);
+        markAllMessagesRead();
+      }
+      showToast('Pesan berhasil dikirim ke user!');
+      openMessagesModal();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+}
+
 let _serverPresenceStarted = false;
 function startServerPresenceFallback() {
   if (_serverPresenceStarted) return;
@@ -186,7 +473,9 @@ function startServerPresenceFallback() {
   };
 
   ping();
+  refreshServerMessages();
   setInterval(ping, 18000);
+  setInterval(refreshServerMessages, 25000);
   window.addEventListener('pagehide', () => {
     if (navigator.sendBeacon) {
       const blob = new Blob([JSON.stringify({ client_id: clientId, offline: true })], { type: 'application/json' });
@@ -214,6 +503,7 @@ async function initPresence() {
         }
         const rtdb = window.firebase.database();
         const onlineRootRef = rtdb.ref('pubevent_online');
+        const msgRootRef = rtdb.ref('pubevent_messages');
         const myRef = onlineRootRef.child(clientId);
         const connectedRef = rtdb.ref('.info/connected');
 
@@ -247,6 +537,15 @@ async function initPresence() {
           clearTimeout(fallbackTimer);
           startServerPresenceFallback();
         });
+
+        msgRootRef.limitToLast(30).on('value', (snap) => {
+          const val = snap.val() || {};
+          const list = Object.entries(val).map(([id, entry]) => ({
+            id,
+            ...(entry && typeof entry === 'object' ? entry : {}),
+          }));
+          handleIncomingMessages(list, 'firebase');
+        }, () => {});
         return;
       }
     }
@@ -2556,6 +2855,7 @@ async function init() {
   api('/api/network-info').then((info) => { state.networkInfo = info; }).catch(() => {});
 
   document.getElementById('btnOnlineStatus')?.addEventListener('click', openOnlineUsersModal);
+  document.getElementById('btnMessages')?.addEventListener('click', openMessagesModal);
   document.getElementById('drawerOnlineSummary')?.addEventListener('click', () => {
     closeDrawer();
     openOnlineUsersModal();
@@ -2585,6 +2885,8 @@ async function init() {
         openShareAppModal();
       } else if (action === 'support') {
         openSupportModal();
+      } else if (action === 'messages') {
+        openMessagesModal();
       } else if (action === 'about') {
         openAboutModal();
       } else if (action === 'contact') {
