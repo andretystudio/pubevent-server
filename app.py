@@ -99,6 +99,21 @@ def _hash_pin(pin: str) -> str:
     return hashlib.sha256(("pubevent-pin:" + pin.strip()).encode("utf-8")).hexdigest()
 
 
+def _sanitize_logo_url(raw: Any) -> str:
+    """Allow empty, HTTP(S) URLs, or safe raster base64 data URLs (PNG/JPEG/WebP/GIF)."""
+    if not isinstance(raw, str):
+        return ""
+    val = raw.strip()
+    if not val or len(val) > 300_000:
+        return ""
+    low = val.lower()
+    if low.startswith("https://") or low.startswith("http://"):
+        return val
+    if re.match(r"^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$", val, re.IGNORECASE):
+        return val
+    return ""
+
+
 def _is_admin_token(conn: DbConnection, tournament_id: int, req_token: str) -> bool:
     if not req_token:
         return False
@@ -247,6 +262,7 @@ def fetch_tournament_bundle(conn: DbConnection, tournament_id: int, req_token: s
                 "name": home_team["name"],
                 "short_name": home_team["short_name"] or home_team["name"][:3].upper(),
                 "color": home_team["color"],
+                "logo_url": home_team.get("logo_url") or "",
             }
             if home_team
             else None
@@ -257,6 +273,7 @@ def fetch_tournament_bundle(conn: DbConnection, tournament_id: int, req_token: s
                 "name": away_team["name"],
                 "short_name": away_team["short_name"] or away_team["name"][:3].upper(),
                 "color": away_team["color"],
+                "logo_url": away_team.get("logo_url") or "",
             }
             if away_team
             else None
@@ -405,12 +422,13 @@ def create_tournament_record(conn: DbConnection, payload: dict[str, Any]) -> dic
         group_name = t_obj.get("group_name") or ""
         if fmt == "group_knockout" and not group_name:
             group_name = f"Grup {chr(65 + (idx % num_groups))}"
+        logo_url = _sanitize_logo_url(t_obj.get("logo_url"))
         conn.execute(
             """
-            INSERT INTO teams (tournament_id, name, short_name, color, group_name, seed, coach)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO teams (tournament_id, name, short_name, color, group_name, seed, coach, logo_url)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (tid, t_name, short_name, color, group_name, idx + 1, t_obj.get("coach", "")),
+            (tid, t_name, short_name, color, group_name, idx + 1, t_obj.get("coach", ""), logo_url),
         )
 
     if payload.get("auto_generate") and len(initial_teams) >= 2:
@@ -784,12 +802,13 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         if t_row["format"] == "group_knockout" and not group_name:
                             num_g = max(2, int(t_row["num_groups"] or 2))
                             group_name = f"Grup {chr(65 + ((existing_cnt + idx) % num_g))}"
+                        logo_url = _sanitize_logo_url(item.get("logo_url"))
                         cur = conn.execute(
                             """
-                            INSERT INTO teams (tournament_id, name, short_name, color, group_name, seed, coach)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            INSERT INTO teams (tournament_id, name, short_name, color, group_name, seed, coach, logo_url)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                             """,
-                            (tid, name, short_name, color, group_name, existing_cnt + idx + 1, item.get("coach", "")),
+                            (tid, name, short_name, color, group_name, existing_cnt + idx + 1, item.get("coach", ""), logo_url),
                         )
                         if cur.lastrowid:
                             created_ids.append(cur.lastrowid)
@@ -813,6 +832,9 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                             if col in payload:
                                 fields.append(f"{col} = ?")
                                 vals.append(payload[col])
+                        if "logo_url" in payload:
+                            fields.append("logo_url = ?")
+                            vals.append(_sanitize_logo_url(payload["logo_url"]))
                         if fields:
                             vals.append(team_id)
                             conn.execute(f"UPDATE teams SET {', '.join(fields)} WHERE id = ?", vals)

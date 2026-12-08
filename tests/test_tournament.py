@@ -506,6 +506,41 @@ class ApiIntegrationTests(unittest.TestCase):
             else:
                 os.environ["FIREBASE_DATABASE_URL"] = old_url
 
+    def test_team_logo_upload_and_update(self) -> None:
+        sample_logo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        status, created = self._req(
+            "POST",
+            "/api/tournaments",
+            {
+                "name": "Turnamen Logo",
+                "sport": "Futsal",
+                "format": "league",
+                "admin_pin": "4321",
+                "teams": [
+                    {"name": "Garuda FC", "logo_url": sample_logo},
+                    {"name": "Elang FC", "logo_url": "javascript:alert(1)"},
+                ],
+                "auto_generate": True,
+            },
+        )
+        self.assertEqual(status, 201)
+        token = created["admin_token"]
+        garuda = next(t for t in created["teams"] if t["name"] == "Garuda FC")
+        elang = next(t for t in created["teams"] if t["name"] == "Elang FC")
+        self.assertEqual(garuda["logo_url"], sample_logo)
+        self.assertEqual(elang["logo_url"], "")
+        self.assertTrue(any(m["home_team"]["logo_url"] == sample_logo or m["away_team"]["logo_url"] == sample_logo for m in created["matches"]))
+
+        status, updated = self._req(
+            "PATCH",
+            f"/api/teams/{elang['id']}",
+            {"logo_url": sample_logo},
+            token=token,
+        )
+        self.assertEqual(status, 200)
+        elang_after = next(t for t in updated["teams"] if t["id"] == elang["id"])
+        self.assertEqual(elang_after["logo_url"], sample_logo)
+
 
 if __name__ == "__main__":
     unittest.main()

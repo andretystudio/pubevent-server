@@ -441,8 +441,133 @@ function teamBadgeHtml(team, fallback = 'TBD') {
     return `<span class="team-dot" style="background:#94a3b8">?</span>`;
   }
   const short = esc((team.short_name || team.name || fallback).slice(0, 3).toUpperCase());
+  const logoUrl = (team.logo_url || '').trim();
+  if (logoUrl && (logoUrl.startsWith('data:image/') || logoUrl.startsWith('https://') || logoUrl.startsWith('http://'))) {
+    return `<img class="team-dot team-logo-img" src="${esc(logoUrl)}" alt="${short}" />`;
+  }
   const color = esc(team.color || '#10b981');
   return `<span class="team-dot" style="background:${color}">${short}</span>`;
+}
+
+function readImageAsLogoDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type || !file.type.startsWith('image/')) {
+      reject(new Error('Pilih file gambar (PNG, JPG, WebP)'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca gambar logo'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format gambar tidak didukung'));
+      img.onload = () => {
+        const maxSide = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = maxSide;
+        canvas.height = maxSide;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, maxSide, maxSide);
+        const scale = Math.min(maxSide / img.width, maxSide / img.height);
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const dx = Math.floor((maxSide - w) / 2);
+        const dy = Math.floor((maxSide - h) / 2);
+        ctx.drawImage(img, dx, dy, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function bindTeamRowBuilder(wrapEl, addBtnEl, initialCount = 4) {
+  const placeholders = ['Garuda FC', 'Elang United', 'Rajawali SC', 'Bintang Timur', 'Nusantara FC', 'Harimau Muda'];
+
+  const appendRow = (nameVal = '', logoVal = '') => {
+    const idx = wrapEl.querySelectorAll('.team-input-row').length;
+    const row = document.createElement('div');
+    row.className = 'team-input-row';
+    row.dataset.logoUrl = logoVal || '';
+    const ph = placeholders[idx] || `Nama Tim ${idx + 1}`;
+    row.innerHTML = `
+      <input type="file" accept="image/*" class="hidden" data-logo-file />
+      <button type="button" class="team-logo-pick" data-pick-logo title="Pasang Logo Tim">
+        ${logoVal ? `<img src="${esc(logoVal)}" alt="Logo" />` : '🛡️'}
+      </button>
+      <input class="input" type="text" data-team-name value="${esc(nameVal)}" placeholder="${esc(ph)}" style="flex:1; min-width:0;" />
+      <button type="button" class="btn btn-sm" data-pick-logo-btn title="Pilih Gambar Logo">🖼️ Logo</button>
+      <button type="button" class="btn btn-sm ${logoVal ? '' : 'hidden'}" data-clear-logo title="Hapus Logo">✕</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-remove-row title="Hapus Baris">🗑️</button>
+    `;
+
+    const fileInput = row.querySelector('[data-logo-file]');
+    const pickBtn = row.querySelector('[data-pick-logo]');
+    const pickTextBtn = row.querySelector('[data-pick-logo-btn]');
+    const clearLogoBtn = row.querySelector('[data-clear-logo]');
+    const removeRowBtn = row.querySelector('[data-remove-row]');
+
+    const openPicker = () => fileInput.click();
+    pickBtn.addEventListener('click', openPicker);
+    pickTextBtn.addEventListener('click', openPicker);
+
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await readImageAsLogoDataUrl(file);
+        row.dataset.logoUrl = dataUrl;
+        pickBtn.innerHTML = `<img src="${esc(dataUrl)}" alt="Logo" />`;
+        clearLogoBtn.classList.remove('hidden');
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        fileInput.value = '';
+      }
+    });
+
+    clearLogoBtn.addEventListener('click', () => {
+      row.dataset.logoUrl = '';
+      pickBtn.innerHTML = '🛡️';
+      clearLogoBtn.classList.add('hidden');
+    });
+
+    removeRowBtn.addEventListener('click', () => {
+      if (wrapEl.querySelectorAll('.team-input-row').length > 1) {
+        row.remove();
+      } else {
+        row.querySelector('[data-team-name]').value = '';
+        row.dataset.logoUrl = '';
+        pickBtn.innerHTML = '🛡️';
+        clearLogoBtn.classList.add('hidden');
+      }
+    });
+
+    wrapEl.appendChild(row);
+    return row;
+  };
+
+  for (let i = 0; i < initialCount; i += 1) {
+    appendRow('', '');
+  }
+  addBtnEl?.addEventListener('click', () => {
+    const newRow = appendRow('', '');
+    newRow.querySelector('[data-team-name]')?.focus();
+  });
+
+  return {
+    appendRow,
+    collectTeams() {
+      const result = [];
+      wrapEl.querySelectorAll('.team-input-row').forEach((r) => {
+        const name = (r.querySelector('[data-team-name]')?.value || '').trim();
+        if (name) {
+          result.push({ name, logo_url: r.dataset.logoUrl || '' });
+        }
+      });
+      return result;
+    },
+  };
 }
 
 function renderTopbarControls() {
@@ -1097,7 +1222,7 @@ function renderStandingsTab() {
               <td><strong>${r.position}</strong></td>
               <td class="col-team">
                 <div style="display:flex; align-items:center; gap:8px;">
-                  ${teamBadgeHtml({ short_name: r.short_name, color: r.color, name: r.team_name })}
+                  ${teamBadgeHtml({ short_name: r.short_name, color: r.color, name: r.team_name, logo_url: r.logo_url })}
                   <strong>${esc(r.team_name)}</strong>
                 </div>
               </td>
@@ -1258,7 +1383,7 @@ function renderStatsTab() {
           </td>
           <td class="col-team">
             <div style="display:flex; align-items:center; gap:6px;">
-              ${teamBadgeHtml({ short_name: p.team_short, color: p.team_color, name: p.team_name })}
+              ${teamBadgeHtml({ short_name: p.team_short, color: p.team_color, name: p.team_name, logo_url: p.team_logo })}
               <span>${esc(p.team_name)}</span>
             </div>
           </td>
@@ -1402,6 +1527,7 @@ function renderTeamsSettingsTab() {
             ${
               isEditable()
                 ? `<div style="display:flex; gap:4px;">
+                    <button class="btn btn-sm" data-logo-team="${t.id}" type="button" title="Pasang / Ganti Logo Tim">🖼️ Logo</button>
                     <button class="btn btn-sm" data-add-player-team="${t.id}" type="button">+ Pemain</button>
                     <button class="btn btn-sm" data-del-team="${t.id}" type="button" title="Hapus Tim">🗑️</button>
                   </div>`
@@ -1670,6 +1796,30 @@ function bindTournamentEvents() {
   });
 
   document.getElementById('btnAddTeam')?.addEventListener('click', openAddTeamModal);
+  document.querySelectorAll('[data-logo-team]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const teamId = Number(el.dataset.logoTeam);
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      picker.accept = 'image/*';
+      picker.onchange = async () => {
+        const file = picker.files && picker.files[0];
+        if (!file) return;
+        try {
+          const logoUrl = await readImageAsLogoDataUrl(file);
+          state.bundle = await api(`/api/teams/${teamId}`, {
+            method: 'PATCH',
+            body: { logo_url: logoUrl },
+          });
+          showToast('Logo tim berhasil diperbarui!');
+          render();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      };
+      picker.click();
+    });
+  });
   document.querySelectorAll('[data-add-player-team]').forEach((el) => {
     el.addEventListener('click', () => openAddPlayerModal(Number(el.dataset.addPlayerTeam)));
   });
@@ -2005,8 +2155,16 @@ function openCreateTournamentModal() {
           <input class="input" type="password" name="admin_pin" minlength="4" placeholder="Minimal 4 karakter, mis. 1234" required />
         </div>
         <div class="field">
-          <label>Daftar Tim Peserta (1 tim per baris — opsional, bisa ditambah nanti)</label>
-          <textarea class="input" name="teams_text" rows="4" placeholder="Garuda FC&#10;Elang United&#10;Rajawali SC&#10;Bintang Timur"></textarea>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+            <label style="margin:0;">Daftar Tim Peserta &amp; Logo Tim (opsional, bisa ditambah nanti)</label>
+            <button class="btn btn-ghost btn-sm" id="btnToggleBulkTeams" type="button">📋 Tempel Daftar</button>
+          </div>
+          <div id="bulkTeamsWrap" class="hidden" style="margin-bottom:8px;">
+            <textarea class="input" id="bulkTeamsTextarea" rows="3" placeholder="Tempel banyak nama tim (1 tim per baris)"></textarea>
+            <button class="btn btn-sm" id="btnApplyBulkTeams" type="button" style="margin-top:6px;">Masukkan ke Baris Tim</button>
+          </div>
+          <div id="createTeamRowsWrap" class="team-rows-wrap"></div>
+          <button class="btn btn-sm" id="btnAddCreateTeamRow" type="button" style="margin-top:8px;">+ Tambah Baris Tim</button>
         </div>
         <label style="display:flex; align-items:center; gap:8px; font-size:0.86rem; margin-bottom:14px;">
           <input type="checkbox" name="auto_generate" checked />
@@ -2023,13 +2181,38 @@ function openCreateTournamentModal() {
     groupRow.style.display = fmtSelect.value === 'group_knockout' ? 'grid' : 'none';
   });
 
+  const teamBuilder = bindTeamRowBuilder(
+    document.getElementById('createTeamRowsWrap'),
+    document.getElementById('btnAddCreateTeamRow'),
+    4
+  );
+
+  document.getElementById('btnToggleBulkTeams')?.addEventListener('click', () => {
+    document.getElementById('bulkTeamsWrap')?.classList.toggle('hidden');
+  });
+  document.getElementById('btnApplyBulkTeams')?.addEventListener('click', () => {
+    const bulkEl = document.getElementById('bulkTeamsTextarea');
+    const lines = (bulkEl?.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) return;
+    const rowsWrap = document.getElementById('createTeamRowsWrap');
+    const emptyInputs = Array.from(rowsWrap.querySelectorAll('.team-input-row [data-team-name]')).filter(
+      (inp) => !inp.value.trim()
+    );
+    lines.forEach((name, i) => {
+      if (emptyInputs[i]) {
+        emptyInputs[i].value = name;
+      } else {
+        teamBuilder.appendRow(name, '');
+      }
+    });
+    bulkEl.value = '';
+    document.getElementById('bulkTeamsWrap')?.classList.add('hidden');
+  });
+
   document.getElementById('createTourForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
-    const teams = f.teams_text.value
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const teams = teamBuilder.collectTeams();
     try {
       const bundle = await api('/api/tournaments', {
         method: 'POST',
@@ -2077,8 +2260,9 @@ function openAddTeamModal() {
       </div>
       <form id="addTeamForm">
         <div class="field">
-          <label>Nama Tim (bisa isi beberapa tim, 1 per baris)</label>
-          <textarea class="input" name="names" rows="3" placeholder="Nama Tim" required></textarea>
+          <label>Nama Tim &amp; Logo Tim</label>
+          <div id="addTeamRowsWrap" class="team-rows-wrap"></div>
+          <button class="btn btn-sm" id="btnAddExtraTeamRow" type="button" style="margin-top:8px;">+ Tambah Baris Tim</button>
         </div>
         ${
           groups.length > 0
@@ -2100,21 +2284,36 @@ function openAddTeamModal() {
     </div>
   `);
 
+  const addBuilder = bindTeamRowBuilder(
+    document.getElementById('addTeamRowsWrap'),
+    document.getElementById('btnAddExtraTeamRow'),
+    2
+  );
+
   document.getElementById('addTeamForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
-    const names = f.names.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const teams = addBuilder.collectTeams();
+    if (!teams.length) {
+      showToast('Minimal isi 1 nama tim', true);
+      return;
+    }
     const groupVal = f.group_name ? f.group_name.value : '';
     try {
       const res = await api(`/api/tournaments/${tournament.id}/teams`, {
         method: 'POST',
         body: {
-          teams: names.map((name) => ({ name, group_name: groupVal, coach: f.coach.value.trim() })),
+          teams: teams.map((tm) => ({
+            name: tm.name,
+            logo_url: tm.logo_url,
+            group_name: groupVal,
+            coach: f.coach.value.trim(),
+          })),
         },
       });
       state.bundle = res.bundle;
       closeModal();
-      showToast(`${names.length} tim ditambahkan`);
+      showToast(`${teams.length} tim ditambahkan`);
       render();
     } catch (err) {
       showToast(err.message);

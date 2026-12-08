@@ -23,7 +23,7 @@ MYSQL_CONFIG_FILE = os.environ.get("PUBEVENT_MYSQL_CONFIG") or os.path.join(BASE
 
 DbConnection = Any
 
-_NULL_EMPTY_TEXT_COLS = frozenset({"description", "rules_text", "notes"})
+_NULL_EMPTY_TEXT_COLS = frozenset({"description", "rules_text", "notes", "logo_url"})
 _NULL_EMPTY_LIST_COLS = frozenset({"players_json"})
 
 SCHEMA_SQL = """
@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS teams (
     group_name TEXT NOT NULL DEFAULT '',
     seed INTEGER NOT NULL DEFAULT 0,
     coach TEXT NOT NULL DEFAULT '',
+    logo_url TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE
 );
@@ -231,6 +232,7 @@ MYSQL_TABLE_STATEMENTS: list[str] = [
         group_name VARCHAR(32) NOT NULL DEFAULT '',
         seed INT NOT NULL DEFAULT 0,
         coach VARCHAR(255) NOT NULL DEFAULT '',
+        logo_url MEDIUMTEXT NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_teams_tournament (tournament_id),
         CONSTRAINT fk_teams_tournament FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE
@@ -649,6 +651,15 @@ def _init_mysql_db(db_path: str | None = None) -> None:
         }
         if "registration_fee" not in ev_cols:
             conn.execute("ALTER TABLE events ADD COLUMN registration_fee VARCHAR(128) NOT NULL DEFAULT ''")
+        tm_cols = {
+            row.get("COLUMN_NAME") or row.get("column_name")
+            for row in conn.execute(
+                "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'teams'",
+                (cfg["database"],),
+            ).fetchall()
+        }
+        if "logo_url" not in tm_cols:
+            conn.execute("ALTER TABLE teams ADD COLUMN logo_url MEDIUMTEXT NULL")
 
 
 def init_db(db_path: str | None = None) -> None:
@@ -671,6 +682,9 @@ def init_db(db_path: str | None = None) -> None:
         ev_cols = {row["name"] for row in conn.execute("PRAGMA table_info(events)").fetchall()}
         if "registration_fee" not in ev_cols:
             conn.execute("ALTER TABLE events ADD COLUMN registration_fee TEXT NOT NULL DEFAULT ''")
+        tm_cols = {row["name"] for row in conn.execute("PRAGMA table_info(teams)").fetchall()}
+        if "logo_url" not in tm_cols:
+            conn.execute("ALTER TABLE teams ADD COLUMN logo_url TEXT NOT NULL DEFAULT ''")
 
 
 def row_to_dict(row: Any) -> dict | None:

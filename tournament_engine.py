@@ -684,6 +684,7 @@ def compute_standings(conn: DbConnection, tournament_id: int) -> dict[str, list[
             "team_name": t["name"],
             "short_name": t["short_name"] or t["name"][:3].upper(),
             "color": t["color"],
+            "logo_url": t.get("logo_url") or "",
             "group_name": t["group_name"] or "Klasemen Liga",
             "played": 0,
             "won": 0,
@@ -764,7 +765,7 @@ def compute_player_stats(conn: DbConnection, tournament_id: int) -> list[dict[st
         dict(r)
         for r in conn.execute(
             """
-            SELECT p.*, t.name AS team_name, t.color AS team_color, t.short_name AS team_short
+            SELECT p.*, t.name AS team_name, t.color AS team_color, t.short_name AS team_short, t.logo_url AS team_logo
             FROM players p
             JOIN teams t ON t.id = p.team_id
             WHERE p.tournament_id = ?
@@ -785,6 +786,7 @@ def compute_player_stats(conn: DbConnection, tournament_id: int) -> list[dict[st
             "team_name": p["team_name"],
             "team_short": p["team_short"] or p["team_name"][:3].upper(),
             "team_color": p["team_color"],
+            "team_logo": p.get("team_logo") or "",
             "goals": 0,
             "own_goals": 0,
             "assists": 0,
@@ -795,7 +797,7 @@ def compute_player_stats(conn: DbConnection, tournament_id: int) -> list[dict[st
 
     events = conn.execute(
         """
-        SELECT e.*, t.name AS team_name, t.color AS team_color, t.short_name AS team_short,
+        SELECT e.*, t.name AS team_name, t.color AS team_color, t.short_name AS team_short, t.logo_url AS team_logo,
                p.name AS linked_player_name, p.number AS player_number, p.position AS player_position
         FROM match_events e
         JOIN teams t ON t.id = e.team_id
@@ -826,6 +828,7 @@ def compute_player_stats(conn: DbConnection, tournament_id: int) -> list[dict[st
                     "team_name": ev["team_name"],
                     "team_short": ev["team_short"] or ev["team_name"][:3].upper(),
                     "team_color": ev["team_color"],
+                    "team_logo": ev["team_logo"] or "",
                     "goals": 0,
                     "own_goals": 0,
                     "assists": 0,
