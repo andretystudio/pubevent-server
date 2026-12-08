@@ -409,11 +409,15 @@ public class MainActivity extends Activity {
             return;
         }
         webView.evaluateJavascript(
-            "(function(){var d=document.getElementById('appDrawer');if(d&&d.classList.contains('open')){var dc=document.getElementById('btnDrawerClose');if(dc)dc.click();else d.classList.remove('open');return '1';}var m=document.querySelector('#modalRoot .modal-backdrop');if(m){var b=m.querySelector('[data-close-modal]');if(b)b.click();else m.remove();return '1';}var h=document.getElementById('btnBackHome');if(h&&!h.classList.contains('hidden')){h.click();return '1';}return '0';})()",
+            "(function(){if(typeof window.handleNativeBackPress==='function'){return window.handleNativeBackPress();}var d=document.getElementById('appDrawer');if(d&&d.classList.contains('open')){var dc=document.getElementById('btnDrawerClose');if(dc)dc.click();else d.classList.remove('open');return '1';}var m=document.querySelector('#modalRoot .modal-backdrop');if(m){var b=m.querySelector('[data-close-modal]');if(b)b.click();else m.remove();return '1';}var h=document.getElementById('btnBackHome')||document.getElementById('btnToursBackHome')||document.getElementById('btnEventsBackHome');if(h&&!h.classList.contains('hidden')){h.click();return '1';}return '0';})()",
             new ValueCallback<String>() {
                 @Override
                 public void onReceiveValue(String value) {
                     if (value != null && value.contains("1")) {
+                        return;
+                    }
+                    if (value != null && value.contains("0")) {
+                        MainActivity.super.onBackPressed();
                         return;
                     }
                     if (webView.canGoBack()) {

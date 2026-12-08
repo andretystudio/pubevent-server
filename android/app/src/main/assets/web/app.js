@@ -23,7 +23,7 @@ const STATUS_LABELS = {
 };
 
 const state = {
-  view: 'home', // 'home' | 'events' | 'tournament'
+  view: 'home', // 'home' | 'tournaments' | 'events' | 'tournament'
   tournaments: [],
   events: [],
   sports: {},
@@ -35,6 +35,64 @@ const state = {
   publicMode: false,
   publicCodeLock: null,
   networkInfo: null,
+};
+
+let hasHomeHistoryEntry = false;
+
+function getAppBaseUrl() {
+  return window.location.pathname + window.location.search;
+}
+
+function updateViewHistory(view, extra = {}, opts = {}) {
+  if (opts.skipHistory || state.publicCodeLock || !window.history || !window.history.pushState) return;
+  const baseUrl = getAppBaseUrl();
+  if (view === 'home') {
+    hasHomeHistoryEntry = true;
+    if (!window.history.state || window.history.state.view !== 'home' || window.location.hash) {
+      window.history.replaceState({ view: 'home' }, '', baseUrl);
+    }
+    return;
+  }
+  const hash = view === 'tournament' && extra.id ? `#tournament-${Number(extra.id)}` : `#${view}`;
+  const nextState = { view, ...extra };
+  const nextUrl = `${baseUrl}${hash}`;
+  const cur = window.history.state;
+  if (cur && cur.view && cur.view !== 'home') {
+    window.history.replaceState(nextState, '', nextUrl);
+  } else {
+    if (!hasHomeHistoryEntry) {
+      window.history.replaceState({ view: 'home' }, '', baseUrl);
+      hasHomeHistoryEntry = true;
+    }
+    window.history.pushState(nextState, '', nextUrl);
+  }
+}
+
+async function navigateToHome() {
+  closeDrawer();
+  closeModal();
+  if (hasHomeHistoryEntry && window.history?.state?.view && window.history.state.view !== 'home') {
+    window.history.back();
+    return;
+  }
+  await loadHome();
+}
+
+window.handleNativeBackPress = function () {
+  const d = document.getElementById('appDrawer');
+  if (d && d.classList.contains('open')) {
+    closeDrawer();
+    return '1';
+  }
+  if (document.querySelector('#modalRoot .modal-backdrop')) {
+    closeModal();
+    return '1';
+  }
+  if (!state.publicCodeLock && state.view && state.view !== 'home') {
+    navigateToHome();
+    return '1';
+  }
+  return '0';
 };
 
 function getShareOrigin() {
@@ -741,7 +799,7 @@ function renderTournamentsListView() {
 }
 
 function bindTournamentsListView() {
-  document.getElementById('btnToursBackHome')?.addEventListener('click', loadHome);
+  document.getElementById('btnToursBackHome')?.addEventListener('click', navigateToHome);
   document.getElementById('btnToursCreateNew')?.addEventListener('click', openCreateTournamentModal);
   document.getElementById('btnEmptyToursCreate')?.addEventListener('click', openCreateTournamentModal);
   document.querySelectorAll('[data-open-tournament]').forEach((card) => {
@@ -749,12 +807,14 @@ function bindTournamentsListView() {
   });
 }
 
-async function loadTournamentsListView() {
+async function loadTournamentsListView(opts = {}) {
+  const safeOpts = opts && !(opts instanceof Event) ? opts : {};
   const tRes = await api('/api/tournaments');
   state.tournaments = tRes.tournaments || [];
   state.bundle = null;
   state.publicMode = false;
   state.view = 'tournaments';
+  updateViewHistory('tournaments', {}, safeOpts);
   render();
 }
 
@@ -784,7 +844,7 @@ function renderEventsView() {
 }
 
 function bindEventsView() {
-  document.getElementById('btnEventsBackHome')?.addEventListener('click', loadHome);
+  document.getElementById('btnEventsBackHome')?.addEventListener('click', navigateToHome);
   document.getElementById('btnEventsCreateNew')?.addEventListener('click', () => openCreateEventModal());
   document.getElementById('btnEmptyCommunityEventCreate')?.addEventListener('click', () => openCreateEventModal());
   document.querySelectorAll('[data-open-event]').forEach((card) => {
@@ -792,12 +852,14 @@ function bindEventsView() {
   });
 }
 
-async function loadEventsView() {
+async function loadEventsView(opts = {}) {
+  const safeOpts = opts && !(opts instanceof Event) ? opts : {};
   const eRes = await api('/api/community-events').catch(() => ({ events: [] }));
   state.events = eRes.events || [];
   state.bundle = null;
   state.publicMode = false;
   state.view = 'events';
+  updateViewHistory('events', {}, safeOpts);
   render();
 }
 
@@ -1862,7 +1924,7 @@ function bindTournamentEvents() {
     try {
       await api(`/api/tournaments/${state.bundle.tournament.id}`, { method: 'DELETE' });
       showToast('Turnamen dihapus');
-      await loadHome();
+      await navigateToHome();
     } catch (err) {
       showToast(err.message);
     }
@@ -2753,10 +2815,12 @@ function exportMatchPng(m) {
   showToast('Kartu hasil pertandingan PNG diunduh!');
 }
 
-async function loadHome() {
+async function loadHome(opts = {}) {
+  const safeOpts = opts && !(opts instanceof Event) ? opts : {};
   state.view = 'home';
   state.bundle = null;
   state.publicMode = false;
+  updateViewHistory('home', {}, safeOpts);
   const [tRes, sRes, eRes] = await Promise.all([
     api('/api/tournaments'),
     api('/api/sports'),
@@ -2768,15 +2832,33 @@ async function loadHome() {
   render();
 }
 
-async function loadTournament(id) {
+async function loadTournament(id, opts = {}) {
+  const safeOpts = opts && !(opts instanceof Event) ? opts : {};
   state.publicMode = false;
   state.bundle = await api(`/api/tournaments/${id}`, { tournamentId: id });
   state.view = 'tournament';
   state.activeTab = state.bundle.tournament.format === 'knockout' ? 'bracket' : 'matches';
   state.matchFilter = 'all';
   state.groupFilter = 'all';
+  updateViewHistory('tournament', { id: Number(id) }, safeOpts);
   render();
 }
+
+window.addEventListener('popstate', (event) => {
+  closeDrawer();
+  closeModal();
+  if (state.publicCodeLock) return;
+  const st = event.state || {};
+  if (st.view === 'tournament' && st.id) {
+    loadTournament(st.id, { skipHistory: true }).catch(() => loadHome({ skipHistory: true }));
+  } else if (st.view === 'tournaments') {
+    loadTournamentsListView({ skipHistory: true }).catch(() => loadHome({ skipHistory: true }));
+  } else if (st.view === 'events') {
+    loadEventsView({ skipHistory: true }).catch(() => loadHome({ skipHistory: true }));
+  } else {
+    loadHome({ skipHistory: true });
+  }
+});
 
 async function init() {
   if ('serviceWorker' in navigator) {
@@ -2797,7 +2879,7 @@ async function init() {
       closeDrawer();
       if (action === 'home') {
         state.publicCodeLock = null;
-        loadHome();
+        navigateToHome();
       } else if (action === 'list') {
         state.publicCodeLock = null;
         loadTournamentsListView();
@@ -2819,10 +2901,10 @@ async function init() {
   document.getElementById('brandHomeBtn').addEventListener('click', (e) => {
     if (!state.publicCodeLock) {
       e.preventDefault();
-      loadHome();
+      navigateToHome();
     }
   });
-  document.getElementById('btnBackHome').addEventListener('click', loadHome);
+  document.getElementById('btnBackHome').addEventListener('click', navigateToHome);
   document.getElementById('btnTogglePublicMode').addEventListener('click', () => {
     if (!state.bundle) return;
     if (state.bundle.is_admin) {
@@ -2861,6 +2943,27 @@ async function init() {
     } catch (err) {
       state.publicCodeLock = null;
       state.publicMode = false;
+      showToast(err.message);
+    }
+  }
+
+  const currentHash = (window.location.hash || '').trim();
+  const tourHashMatch = currentHash.match(/^#tournament-(\d+)$/);
+  const initialLoader = tourHashMatch
+    ? () => loadTournament(Number(tourHashMatch[1]))
+    : currentHash === '#tournaments'
+      ? () => loadTournamentsListView()
+      : currentHash === '#events'
+        ? () => loadEventsView()
+        : null;
+
+  if (initialLoader) {
+    try {
+      updateViewHistory('home');
+      api('/api/sports').then((sRes) => { state.sports = sRes.sports || {}; }).catch(() => {});
+      await initialLoader();
+      return;
+    } catch (err) {
       showToast(err.message);
     }
   }
