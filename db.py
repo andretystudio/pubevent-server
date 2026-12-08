@@ -182,6 +182,7 @@ CREATE TABLE IF NOT EXISTS events (
     location TEXT NOT NULL DEFAULT '',
     organizer TEXT NOT NULL DEFAULT '',
     organizer_contact TEXT NOT NULL DEFAULT '',
+    team_slots INTEGER,
     admin_pin_hash TEXT NOT NULL DEFAULT '',
     admin_token TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -366,6 +367,7 @@ MYSQL_TABLE_STATEMENTS: list[str] = [
         location VARCHAR(255) NOT NULL DEFAULT '',
         organizer VARCHAR(255) NOT NULL DEFAULT '',
         organizer_contact VARCHAR(128) NOT NULL DEFAULT '',
+        team_slots INT NULL,
         admin_pin_hash VARCHAR(128) NOT NULL DEFAULT '',
         admin_token VARCHAR(128) NOT NULL DEFAULT '',
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -655,6 +657,8 @@ def _init_mysql_db(db_path: str | None = None) -> None:
         }
         if "registration_fee" not in ev_cols:
             conn.execute("ALTER TABLE events ADD COLUMN registration_fee VARCHAR(128) NOT NULL DEFAULT ''")
+        if "team_slots" not in ev_cols:
+            conn.execute("ALTER TABLE events ADD COLUMN team_slots INT NULL")
         tm_cols = {
             row.get("COLUMN_NAME") or row.get("column_name")
             for row in conn.execute(
@@ -697,6 +701,8 @@ def init_db(db_path: str | None = None) -> None:
         ev_cols = {row["name"] for row in conn.execute("PRAGMA table_info(events)").fetchall()}
         if "registration_fee" not in ev_cols:
             conn.execute("ALTER TABLE events ADD COLUMN registration_fee TEXT NOT NULL DEFAULT ''")
+        if "team_slots" not in ev_cols:
+            conn.execute("ALTER TABLE events ADD COLUMN team_slots INTEGER")
         tm_cols = {row["name"] for row in conn.execute("PRAGMA table_info(teams)").fetchall()}
         if "logo_url" not in tm_cols:
             conn.execute("ALTER TABLE teams ADD COLUMN logo_url TEXT NOT NULL DEFAULT ''")

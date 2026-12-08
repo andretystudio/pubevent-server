@@ -1062,9 +1062,17 @@ function formatRegistrationFee(raw) {
   return txt;
 }
 
+function formatTeamSlotsLabel(raw) {
+  if (raw === null || raw === undefined || raw === '') return '';
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return '';
+  return n === 0 ? 'Slot Penuh (0 Tim)' : `${n} Tim`;
+}
+
 function renderCommunityEventCard(ev) {
   const dateLabel = formatIndoDate(ev.event_date);
   const feeLabel = formatRegistrationFee(ev.registration_fee);
+  const slotsLabel = formatTeamSlotsLabel(ev.team_slots);
   return `
     <div class="card tour-card" data-open-event="${ev.id}">
       <div class="tour-card-head">
@@ -1083,6 +1091,11 @@ function renderCommunityEventCard(ev) {
         ${ev.organizer ? `<span>🏅 ${esc(ev.organizer)}</span>` : ''}
         ${ev.organizer_contact ? `<span>📞 ${esc(ev.organizer_contact)}</span>` : ''}
       </div>
+      ${
+        slotsLabel
+          ? `<div style="margin-top:6px; font-size:0.82rem; font-weight:700; color:${Number(ev.team_slots) === 0 ? 'var(--danger)' : 'var(--primary)'};">👥 Sisa Slot Tim: ${esc(slotsLabel)}</div>`
+          : ''
+      }
     </div>
   `;
 }
@@ -2381,6 +2394,10 @@ function openCreateEventModal(existingEvent = null) {
             <input class="input" type="tel" name="organizer_contact" value="${esc(existingEvent ? existingEvent.organizer_contact : '')}" placeholder="08... / +628..." required />
           </div>
         </div>
+        <div class="field">
+          <label>Sisa Slot Tim (opsional)</label>
+          <input class="input" type="number" min="0" name="team_slots" value="${existingEvent && existingEvent.team_slots !== null && existingEvent.team_slots !== undefined ? esc(existingEvent.team_slots) : ''}" placeholder="Contoh: 8 (kosongkan jika tidak dibatasi)" />
+        </div>
         ${
           isEdit
             ? ''
@@ -2406,6 +2423,7 @@ function openCreateEventModal(existingEvent = null) {
       location: f.location.value.trim(),
       organizer: f.organizer.value.trim(),
       organizer_contact: f.organizer_contact.value.trim(),
+      team_slots: f.team_slots.value.trim() === '' ? null : Number(f.team_slots.value),
     };
     try {
       if (isEdit) {
@@ -2471,6 +2489,7 @@ async function openEventDetailModal(eventId) {
         <div><strong>📍 Lokasi:</strong> ${esc(ev.location || '-')}</div>
         <div><strong>🏅 Penyelenggara:</strong> ${esc(ev.organizer || '-')}</div>
         <div><strong>📞 Kontak Penyelenggara:</strong> ${esc(ev.organizer_contact || '-')}</div>
+        <div><strong>👥 Sisa Slot Tim:</strong> ${esc(formatTeamSlotsLabel(ev.team_slots) || '-')}</div>
       </div>
       ${
         waHref
