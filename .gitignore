@@ -8,6 +8,7 @@ railway_url.txt
 tunnel_config.json
 mysql_config.json
 firebase_config.json
+firebase_secret.txt
 copakita.db
 copakita.db-*
 .railway/

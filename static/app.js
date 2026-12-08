@@ -100,21 +100,131 @@ function loadExternalScript(src) {
 }
 
 let _msgInitialLoaded = false;
-const _seenMsgIds = new Set();
+const _seenMsgKeys = new Set();
+let _msgAudioCtx = null;
+let _ringTimer = null;
+let _pendingRingOnUnlock = false;
+
+function getMessageAudioCtx() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!_msgAudioCtx) {
+    _msgAudioCtx = new Ctx();
+  }
+  return _msgAudioCtx;
+}
+
+function stopMessageRingtone() {
+  if (_ringTimer) {
+    clearInterval(_ringTimer);
+    _ringTimer = null;
+  }
+  _pendingRingOnUnlock = false;
+}
+
+function playSingleRingBurst(ctx) {
+  const now = ctx.currentTime;
+  const notes = [
+    { freq: 987.77, start: 0.0, dur: 0.14 },
+    { freq: 1318.51, start: 0.11, dur: 0.16 },
+    { freq: 1567.98, start: 0.22, dur: 0.24 },
+  ];
+  notes.forEach((n) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(n.freq, now + n.start);
+    gain.gain.setValueAtTime(0.0001, now + n.start);
+    gain.gain.exponentialRampToValueAtTime(0.28, now + n.start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now + n.start);
+    osc.stop(now + n.start + n.dur + 0.02);
+  });
+}
+
+function playMessageRingtone() {
+  stopMessageRingtone();
+  if (navigator.vibrate) {
+    try {
+      navigator.vibrate([220, 100, 220, 100, 220]);
+    } catch (_) {}
+  }
+  const ctx = getMessageAudioCtx();
+  if (!ctx) return;
+
+  const startBursts = () => {
+    let count = 0;
+    const triggerBurst = () => {
+      try {
+        playSingleRingBurst(ctx);
+      } catch (_) {}
+      count += 1;
+      if (count >= 3) {
+        stopMessageRingtone();
+      }
+    };
+    triggerBurst();
+    _ringTimer = setInterval(triggerBurst, 750);
+  };
+
+  if (ctx.state === 'suspended') {
+    _pendingRingOnUnlock = true;
+    ctx.resume()
+      .then(() => {
+        if (_pendingRingOnUnlock) {
+          _pendingRingOnUnlock = false;
+          startBursts();
+        }
+      })
+      .catch(() => {});
+  } else {
+    startBursts();
+  }
+}
+
+function setupAudioUnlockListeners() {
+  const unlock = () => {
+    const ctx = getMessageAudioCtx();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      ctx.resume()
+        .then(() => {
+          if (_pendingRingOnUnlock) {
+            playMessageRingtone();
+          }
+        })
+        .catch(() => {});
+    } else if (_pendingRingOnUnlock) {
+      playMessageRingtone();
+    }
+  };
+  ['pointerdown', 'touchstart', 'click', 'keydown'].forEach((evt) => {
+    window.addEventListener(evt, unlock, { passive: true });
+  });
+}
+
+setupAudioUnlockListeners();
 
 function showFirebaseMessageBanner(msg) {
   document.querySelectorAll('.live-msg-banner').forEach((el) => el.remove());
+  playMessageRingtone();
+
   const banner = document.createElement('div');
   banner.className = 'live-msg-banner';
   banner.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-      <strong style="color:var(--primary); font-size:0.92rem;">📢 ${esc(msg.title || 'Pengumuman')}</strong>
+      <strong style="color:var(--primary); font-size:0.92rem;">🔔 ${esc(msg.title || 'Pengumuman')}</strong>
       <button class="btn btn-sm" type="button" id="btnCloseLiveBanner" style="padding:2px 8px;">✕</button>
     </div>
     <div style="font-size:0.86rem; line-height:1.45; white-space:pre-wrap;">${esc(msg.body || '')}</div>
   `;
   document.body.appendChild(banner);
-  banner.querySelector('#btnCloseLiveBanner')?.addEventListener('click', () => banner.remove());
+  banner.querySelector('#btnCloseLiveBanner')?.addEventListener('click', () => {
+    stopMessageRingtone();
+    banner.remove();
+  });
   setTimeout(() => {
     if (banner.parentNode) banner.remove();
   }, 15000);
@@ -167,12 +277,13 @@ async function initFirebasePresenceAndMessages() {
         }))
         .filter((m) => m.body && (!m.target || m.target === 'all' || m.target === platform));
 
+      const msgKey = (m) => `${m.id}::${m.title || ''}::${m.body || ''}`;
       if (!_msgInitialLoaded) {
         _msgInitialLoaded = true;
-        list.forEach((m) => _seenMsgIds.add(String(m.id)));
+        list.forEach((m) => _seenMsgKeys.add(msgKey(m)));
       } else {
-        const brandNew = list.filter((m) => !_seenMsgIds.has(String(m.id)));
-        brandNew.forEach((m) => _seenMsgIds.add(String(m.id)));
+        const brandNew = list.filter((m) => !_seenMsgKeys.has(msgKey(m)));
+        brandNew.forEach((m) => _seenMsgKeys.add(msgKey(m)));
         if (brandNew.length > 0) {
           showFirebaseMessageBanner(brandNew[brandNew.length - 1]);
         }
