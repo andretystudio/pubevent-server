@@ -35,7 +35,6 @@ const state = {
   publicMode: false,
   publicCodeLock: null,
   networkInfo: null,
-  theme: localStorage.getItem('copakita_theme') || 'light',
 };
 
 function getShareOrigin() {
@@ -437,12 +436,6 @@ async function api(url, options = {}) {
   return data;
 }
 
-function applyTheme() {
-  document.documentElement.setAttribute('data-theme', state.theme);
-  const btn = document.getElementById('btnThemeToggle');
-  if (btn) btn.textContent = state.theme === 'dark' ? '☀️' : '🌙';
-}
-
 function teamBadgeHtml(team, fallback = 'TBD') {
   if (!team) {
     return `<span class="team-dot" style="background:#94a3b8">?</span>`;
@@ -488,7 +481,6 @@ function renderTopbarControls() {
 }
 
 function render() {
-  applyTheme();
   renderTopbarControls();
   const root = document.getElementById('appRoot');
   if (state.view === 'home') {
@@ -2623,12 +2615,6 @@ async function init() {
         openContactModal();
       }
     });
-  });
-
-  document.getElementById('btnThemeToggle').addEventListener('click', () => {
-    state.theme = state.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('copakita_theme', state.theme);
-    applyTheme();
   });
 
   document.getElementById('brandHomeBtn').addEventListener('click', (e) => {

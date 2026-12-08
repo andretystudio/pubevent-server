@@ -1277,19 +1277,19 @@ table.standings tr.qualify td:first-child {
 .app-drawer {
   position: fixed;
   top: 0;
-  left: 0;
+  right: 0;
   bottom: 0;
   width: 280px;
   max-width: 82vw;
   z-index: 70;
   background: var(--surface);
-  border-right: 1px solid var(--border);
-  box-shadow: 12px 0 36px rgba(15, 23, 42, 0.25);
+  border-left: 1px solid var(--border);
+  box-shadow: -12px 0 36px rgba(15, 23, 42, 0.25);
   display: flex;
   flex-direction: column;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
-  transform: translateX(-104%);
+  transform: translateX(104%);
   transition: transform 0.22s ease;
 }
 
