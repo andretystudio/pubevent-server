@@ -91,6 +91,8 @@ button, input, select, textarea {
 }
 
 .topbar-left {
+  order: 1;
+  margin-right: auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -98,9 +100,19 @@ button, input, select, textarea {
 }
 
 .drawer-toggle-btn {
+  order: 3;
   font-size: 1.05rem;
   line-height: 1;
   flex-shrink: 0;
+  color: #059669;
+  border-color: rgba(5, 150, 105, 0.38);
+  background: rgba(5, 150, 105, 0.08);
+}
+
+.drawer-toggle-btn:hover {
+  background: rgba(5, 150, 105, 0.16);
+  border-color: #059669;
+  color: #047857;
 }
 
 .brand {
@@ -133,12 +145,17 @@ button, input, select, textarea {
 }
 
 .topbar-actions {
+  order: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
   max-width: 100%;
+}
+
+.topbar:not(.in-tournament) .topbar-actions {
+  display: none;
 }
 
 /* Container */
@@ -969,9 +986,10 @@ table.standings tr.qualify td:first-child {
     font-size: 0.74rem;
     min-height: 34px;
   }
-  .topbar-actions .btn-icon {
-    width: 34px;
-    height: 34px;
+  .topbar-actions .btn-icon,
+  .drawer-toggle-btn.btn-icon {
+    width: 36px;
+    height: 36px;
   }
   .container {
     padding: 12px 10px 24px;
@@ -1100,6 +1118,17 @@ table.standings tr.qualify td:first-child {
   table.standings th, table.standings td {
     padding: 8px 6px;
     font-size: 0.78rem;
+  }
+}
+
+@media (max-width: 768px) {
+  .topbar.in-tournament .drawer-toggle-btn {
+    order: 2;
+  }
+  .topbar.in-tournament .topbar-actions {
+    order: 3;
+    flex: 1 1 100%;
+    justify-content: flex-start;
   }
 }
 

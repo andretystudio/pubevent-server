@@ -986,6 +986,9 @@ function renderTopbarControls() {
     item.classList.toggle('active', isActive);
   });
 
+  const showTourActions = Boolean(state.view === 'tournament' && state.bundle && !state.publicCodeLock);
+  document.querySelector('.topbar')?.classList.toggle('in-tournament', showTourActions);
+
   if (state.view === 'tournament' && state.bundle) {
     btnBack.classList.toggle('hidden', Boolean(state.publicCodeLock));
     btnPub.classList.toggle('hidden', Boolean(state.publicCodeLock));
