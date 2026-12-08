@@ -11,6 +11,7 @@ import re
 import secrets
 import socket
 import sys
+import threading
 import time
 from datetime import datetime
 from http import HTTPStatus
@@ -38,6 +39,22 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 FIREBASE_CONFIG_PATH = os.environ.get("PUBEVENT_FIREBASE_CONFIG") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "firebase_config.json"
 )
+
+_TOURNAMENT_COND = threading.Condition()
+_TOURNAMENT_REVISIONS: dict[int, int] = {}
+
+
+def get_tournament_revision(tid: int) -> int:
+    with _TOURNAMENT_COND:
+        return _TOURNAMENT_REVISIONS.get(tid, 0)
+
+
+def notify_tournament_changed(tid: int | None) -> None:
+    if not tid:
+        return
+    with _TOURNAMENT_COND:
+        _TOURNAMENT_REVISIONS[int(tid)] = _TOURNAMENT_REVISIONS.get(int(tid), 0) + 1
+        _TOURNAMENT_COND.notify_all()
 
 
 def _load_firebase_config() -> dict[str, Any]:
@@ -589,16 +606,76 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self._write_body(content)
 
+    def _serve_tournament_sse(self, tid: int, query: dict[str, list[str]]) -> None:
+        is_once = (query.get("once") or [""])[0] == "1"
+        self.close_connection = True
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("Connection", "close" if is_once else "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        last_rev = get_tournament_revision(tid)
+        self.wfile.write(f"retry: 2000\nevent: sync\ndata: {json.dumps({'rev': last_rev})}\n\n".encode("utf-8"))
+        self.wfile.flush()
+        if is_once:
+            return
+
+        while True:
+            with _TOURNAMENT_COND:
+                _TOURNAMENT_COND.wait_for(
+                    lambda: _TOURNAMENT_REVISIONS.get(tid, 0) != last_rev,
+                    timeout=18.0,
+                )
+                cur_rev = _TOURNAMENT_REVISIONS.get(tid, 0)
+            try:
+                if cur_rev != last_rev:
+                    last_rev = cur_rev
+                    msg = f"event: update\ndata: {json.dumps({'rev': cur_rev})}\n\n".encode("utf-8")
+                else:
+                    msg = b": ping\n\n"
+                self.wfile.write(msg)
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                break
+
     def _handle_api(self, method: str) -> None:
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
         query = parse_qs(parsed.query)
         req_token = (self.headers.get("X-Admin-Token") or "").strip()
 
+        changed_tid: int | None = None
+        errored = False
+
+        def mark_changed(tid_val: int) -> None:
+            nonlocal changed_tid
+            changed_tid = int(tid_val)
+
         try:
             if method == "GET" and path == "/api/firebase-config":
                 self._send_json(_load_firebase_config())
                 return
+
+            if method == "GET":
+                m_stream = re.fullmatch(r"/api/tournaments/(\d+)/stream", path)
+                m_pub_stream = re.fullmatch(r"/api/public/([A-Za-z0-9_-]+)/stream", path)
+                if m_stream or m_pub_stream:
+                    stream_tid: int | None = None
+                    with db_session(self.db_path) as conn:
+                        if m_stream:
+                            cand_tid = int(m_stream.group(1))
+                            row = conn.execute("SELECT id FROM tournaments WHERE id = ?", (cand_tid,)).fetchone()
+                            stream_tid = row["id"] if row else None
+                        else:
+                            code = m_pub_stream.group(1).upper()
+                            row = conn.execute("SELECT id FROM tournaments WHERE UPPER(share_code) = ?", (code,)).fetchone()
+                            stream_tid = row["id"] if row else None
+                    if not stream_tid:
+                        raise ApiError("Turnamen tidak ditemukan", HTTPStatus.NOT_FOUND)
+                    self._serve_tournament_sse(stream_tid, query)
+                    return
 
             with db_session(self.db_path) as conn:
                 if method == "GET" and path == "/api/health":
@@ -783,6 +860,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         if updates:
                             values.append(tid)
                             conn.execute(f"UPDATE tournaments SET {', '.join(updates)} WHERE id = ?", values)
+                        mark_changed(tid)
                         self._send_json(fetch_tournament_bundle(conn, tid, req_token))
                         return
                     if method == "DELETE":
@@ -790,6 +868,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         cur = conn.execute("DELETE FROM tournaments WHERE id = ?", (tid,))
                         if cur.rowcount == 0:
                             raise ApiError("Turnamen tidak ditemukan", HTTPStatus.NOT_FOUND)
+                        mark_changed(tid)
                         self._send_json({"deleted": True, "id": tid})
                         return
 
@@ -829,6 +908,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                             created_ids.append(cur.lastrowid)
                     if not created_ids:
                         raise ApiError("Nama tim wajib diisi")
+                    mark_changed(tid)
                     self._send_json({"created_ids": created_ids, "bundle": fetch_tournament_bundle(conn, tid, req_token)}, HTTPStatus.CREATED)
                     return
 
@@ -853,11 +933,13 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         if fields:
                             vals.append(team_id)
                             conn.execute(f"UPDATE teams SET {', '.join(fields)} WHERE id = ?", vals)
+                        mark_changed(team["tournament_id"])
                         self._send_json(fetch_tournament_bundle(conn, team["tournament_id"], req_token))
                         return
                     if method == "DELETE":
                         tid = team["tournament_id"]
                         conn.execute("DELETE FROM teams WHERE id = ?", (team_id,))
+                        mark_changed(tid)
                         self._send_json(fetch_tournament_bundle(conn, tid, req_token))
                         return
 
@@ -879,6 +961,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         "INSERT INTO players (tournament_id, team_id, name, number, position) VALUES (?, ?, ?, ?, ?)",
                         (team["tournament_id"], team_id, pname, number_val, pos),
                     )
+                    mark_changed(team["tournament_id"])
                     self._send_json(fetch_tournament_bundle(conn, team["tournament_id"], req_token), HTTPStatus.CREATED)
                     return
 
@@ -891,6 +974,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                     tid = p_row["tournament_id"]
                     _require_admin(conn, tid, req_token)
                     conn.execute("DELETE FROM players WHERE id = ?", (pid,))
+                    mark_changed(tid)
                     self._send_json(fetch_tournament_bundle(conn, tid, req_token))
                     return
 
@@ -903,6 +987,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         info = generate_fixtures(conn, tid, shuffle_teams=bool(payload.get("shuffle_teams", False)))
                     except ValueError as exc:
                         raise ApiError(str(exc)) from exc
+                    mark_changed(tid)
                     bundle = fetch_tournament_bundle(conn, tid, req_token)
                     bundle["generation"] = info
                     self._send_json(bundle)
@@ -916,6 +1001,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         info = populate_group_knockout_bracket(conn, tid)
                     except ValueError as exc:
                         raise ApiError(str(exc)) from exc
+                    mark_changed(tid)
                     bundle = fetch_tournament_bundle(conn, tid, req_token)
                     bundle["advancement"] = info
                     self._send_json(bundle)
@@ -933,6 +1019,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         updated = record_match_result(conn, mid, payload)
                     except ValueError as exc:
                         raise ApiError(str(exc)) from exc
+                    mark_changed(updated["tournament_id"])
                     bundle = fetch_tournament_bundle(conn, updated["tournament_id"], req_token)
                     self._send_json(bundle)
                     return
@@ -997,6 +1084,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         new_status = "live" if match["status"] == "scheduled" else match["status"]
                         record_match_result(conn, mid, {"home_score": hs, "away_score": as_, "status": new_status})
 
+                    mark_changed(match["tournament_id"])
                     self._send_json(fetch_tournament_bundle(conn, match["tournament_id"], req_token), HTTPStatus.CREATED)
                     return
 
@@ -1009,6 +1097,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                     tid = ev["tournament_id"]
                     _require_admin(conn, tid, req_token)
                     conn.execute("DELETE FROM match_events WHERE id = ?", (ev_id,))
+                    mark_changed(tid)
                     self._send_json(fetch_tournament_bundle(conn, tid, req_token))
                     return
 
@@ -1086,6 +1175,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                                     (tid, new_team_id, p["name"], p.get("number"), p.get("position", "")),
                                 )
                             conn.execute("UPDATE registrations SET status = 'approved' WHERE id = ?", (reg_id,))
+                    mark_changed(tid)
                     self._send_json(fetch_tournament_bundle(conn, tid, req_token))
                     return
 
@@ -1113,6 +1203,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         )
                     except ValueError as exc:
                         raise ApiError(str(exc)) from exc
+                    mark_changed(tid)
                     bundle = fetch_tournament_bundle(conn, tid, req_token)
                     bundle["schedule_result"] = info
                     self._send_json(bundle)
@@ -1133,6 +1224,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         )
                     except ValueError as exc:
                         raise ApiError(str(exc)) from exc
+                    mark_changed(tid)
                     bundle = fetch_tournament_bundle(conn, tid, req_token)
                     bundle["draw_result"] = info
                     self._send_json(bundle)
@@ -1215,6 +1307,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                                 "INSERT INTO poll_options (poll_id, label, color) VALUES (?, ?, ?)",
                                 (poll_id, lbl, col),
                             )
+                    mark_changed(tid)
                     self._send_json(fetch_tournament_bundle(conn, tid, req_token), HTTPStatus.CREATED)
                     return
 
@@ -1243,6 +1336,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         (poll_id, option_id, voter_token),
                     )
                     conn.execute("UPDATE poll_options SET votes = votes + 1 WHERE id = ?", (option_id,))
+                    mark_changed(poll["tournament_id"])
                     self._send_json(fetch_tournament_bundle(conn, poll["tournament_id"], req_token))
                     return
 
@@ -1258,18 +1352,25 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         payload = self._read_json()
                         if "is_open" in payload:
                             conn.execute("UPDATE polls SET is_open = ? WHERE id = ?", (1 if payload["is_open"] else 0, poll_id))
+                        mark_changed(tid)
                         self._send_json(fetch_tournament_bundle(conn, tid, req_token))
                         return
                     if method == "DELETE":
                         conn.execute("DELETE FROM polls WHERE id = ?", (poll_id,))
+                        mark_changed(tid)
                         self._send_json(fetch_tournament_bundle(conn, tid, req_token))
                         return
 
                 raise ApiError(f"Endpoint tidak ditemukan: {method} {path}", HTTPStatus.NOT_FOUND)
         except ApiError as err:
+            errored = True
             self._send_json({"error": err.message}, err.status)
         except Exception as exc:
+            errored = True
             self._send_json({"error": f"Kesalahan server: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+        finally:
+            if not errored and changed_tid:
+                notify_tournament_changed(changed_tid)
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)

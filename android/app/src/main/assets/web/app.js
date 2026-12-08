@@ -637,8 +637,160 @@ function refreshMatchCountdownElements() {
 
 let _matchClockInterval = null;
 let _spectatorSyncInterval = null;
+let _homeSyncInterval = null;
+let _sseSource = null;
+let _sseStreamKey = '';
+let _sseConnected = false;
+let _tournamentSyncInFlight = false;
+let _pendingTournamentResync = false;
+
+function matchSyncSignature(m) {
+  if (!m) return '';
+  return JSON.stringify([
+    m.id,
+    m.status,
+    m.home_score,
+    m.away_score,
+    m.home_penalty,
+    m.away_penalty,
+    m.venue,
+    m.match_date,
+    m.match_time,
+    (m.events || []).length,
+    m.timer_running,
+    m.remaining_seconds,
+  ]);
+}
+
+function bundleSyncSignature(b) {
+  if (!b) return '';
+  return JSON.stringify([
+    b.tournament?.status,
+    (b.teams || []).length,
+    (b.matches || []).map(matchSyncSignature),
+    (b.polls || []).map((p) => [p.id, p.is_open, p.total_votes]),
+  ]);
+}
+
+function disconnectTournamentRealtime() {
+  if (_sseSource) {
+    try {
+      _sseSource.close();
+    } catch (_) {}
+    _sseSource = null;
+  }
+  _sseStreamKey = '';
+  _sseConnected = false;
+}
+
+function connectTournamentRealtime() {
+  if (state.view !== 'tournament' || !state.bundle?.tournament || typeof EventSource === 'undefined') {
+    disconnectTournamentRealtime();
+    return;
+  }
+  const tid = state.bundle.tournament.id;
+  const streamUrl = state.publicCodeLock
+    ? `/api/public/${encodeURIComponent(state.publicCodeLock)}/stream`
+    : `/api/tournaments/${tid}/stream`;
+  if (_sseSource && _sseStreamKey === streamUrl && _sseSource.readyState !== EventSource.CLOSED) {
+    return;
+  }
+  disconnectTournamentRealtime();
+  _sseStreamKey = streamUrl;
+  try {
+    const es = new EventSource(streamUrl);
+    _sseSource = es;
+    es.onopen = () => {
+      _sseConnected = true;
+    };
+    es.addEventListener('update', () => {
+      syncCurrentTournamentBundle();
+    });
+    es.onerror = () => {
+      _sseConnected = false;
+      if (es.readyState === EventSource.CLOSED) {
+        _sseSource = null;
+        _sseStreamKey = '';
+      }
+    };
+  } catch (_) {
+    _sseConnected = false;
+  }
+}
+
+async function syncCurrentTournamentBundle() {
+  if (state.view !== 'tournament' || !state.bundle?.tournament) return;
+  if (_tournamentSyncInFlight) {
+    _pendingTournamentResync = true;
+    return;
+  }
+  _tournamentSyncInFlight = true;
+  const tid = state.bundle.tournament.id;
+  const endpoint = state.publicCodeLock
+    ? `/api/public/${encodeURIComponent(state.publicCodeLock)}`
+    : `/api/tournaments/${tid}`;
+  try {
+    const fresh = await api(endpoint, { tournamentId: tid });
+    if (state.view !== 'tournament' || state.bundle?.tournament?.id !== tid) return;
+
+    const oldBundle = state.bundle;
+    const oldSig = bundleSyncSignature(oldBundle);
+    const newSig = bundleSyncSignature(fresh);
+    const hasOpenBackdrop = Boolean(document.querySelector('#modalRoot .modal-backdrop'));
+    const openModalEl = document.querySelector('[data-match-modal-id]');
+    const activeEl = document.activeElement;
+    const isEditingModalField = Boolean(
+      activeEl &&
+        activeEl.closest('#modalRoot') &&
+        !activeEl.disabled &&
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName)
+    );
+
+    state.bundle = fresh;
+
+    if (!hasOpenBackdrop) {
+      if (oldSig !== newSig) {
+        const prevX = window.scrollX;
+        const prevY = window.scrollY;
+        render();
+        window.scrollTo(prevX, prevY);
+      } else {
+        refreshMatchCountdownElements();
+      }
+    } else if (openModalEl && !isEditingModalField) {
+      const openModalId = Number(openModalEl.dataset.matchModalId);
+      const activeModalTab = document.querySelector('.modal-tab-btn.active')?.dataset?.matchTab || 'score';
+      const oldMatch = (oldBundle.matches || []).find((x) => x.id === openModalId);
+      const newMatch = (fresh.matches || []).find((x) => x.id === openModalId);
+      if (oldSig !== newSig) {
+        const prevX = window.scrollX;
+        const prevY = window.scrollY;
+        render();
+        window.scrollTo(prevX, prevY);
+      }
+      if (matchSyncSignature(oldMatch) !== matchSyncSignature(newMatch)) {
+        const modalScroll = openModalEl.scrollTop || 0;
+        openMatchModal(openModalId, activeModalTab);
+        const refreshedModalEl = document.querySelector('[data-match-modal-id]');
+        if (refreshedModalEl) refreshedModalEl.scrollTop = modalScroll;
+      } else {
+        refreshMatchCountdownElements();
+      }
+    }
+  } catch (_) {
+  } finally {
+    _tournamentSyncInFlight = false;
+    if (_pendingTournamentResync) {
+      _pendingTournamentResync = false;
+      syncCurrentTournamentBundle();
+    }
+  }
+}
+
+let _pollTickCounter = 0;
 
 function ensureMatchClockTicker() {
+  connectTournamentRealtime();
   if (!_matchClockInterval) {
     _matchClockInterval = setInterval(() => {
       if (state.view === 'tournament' && state.bundle) {
@@ -647,31 +799,42 @@ function ensureMatchClockTicker() {
     }, 1000);
   }
   if (!_spectatorSyncInterval) {
-    _spectatorSyncInterval = setInterval(async () => {
-      if (state.view !== 'tournament' || !state.bundle?.tournament) return;
-      if (isEditable()) return;
-      const tid = state.bundle.tournament.id;
-      const endpoint = state.publicCodeLock
-        ? `/api/public/${encodeURIComponent(state.publicCodeLock)}`
-        : `/api/tournaments/${tid}`;
-      try {
-        const fresh = await api(endpoint, { tournamentId: tid });
-        if (state.view !== 'tournament') return;
-        const openModalId = document.querySelector('[data-match-modal-id]')?.dataset?.matchModalId;
-        const activeModalTab = document.querySelector('.modal-tab-btn.active')?.dataset?.matchTab || 'score';
-        state.bundle = fresh;
-        if (!document.querySelector('#modalRoot .modal-backdrop')) {
-          render();
-        } else if (openModalId) {
-          refreshMatchCountdownElements();
-          const scoreBox = document.querySelector(`[data-match-modal-score="${openModalId}"]`);
-          const updatedMatch = (fresh.matches || []).find((x) => String(x.id) === String(openModalId));
-          if (scoreBox && updatedMatch && activeModalTab === 'time') {
-            scoreBox.textContent = `${updatedMatch.home_score ?? 0} : ${updatedMatch.away_score ?? 0}`;
-          }
+    _spectatorSyncInterval = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      _pollTickCounter += 1;
+      if (state.view === 'tournament' && state.bundle?.tournament) {
+        if (!_sseConnected) {
+          connectTournamentRealtime();
+          syncCurrentTournamentBundle();
+        } else if (_pollTickCounter % 7 === 0) {
+          syncCurrentTournamentBundle();
         }
-      } catch (_) {}
-    }, 12000);
+      } else if ((state.view === 'home' || state.view === 'tournaments') && _pollTickCounter % 3 === 0) {
+        if (document.querySelector('#modalRoot .modal-backdrop')) return;
+        api('/api/tournaments')
+          .then((tRes) => {
+            if (state.view !== 'home' && state.view !== 'tournaments') return;
+            const nextList = tRes.tournaments || [];
+            if (JSON.stringify(state.tournaments) !== JSON.stringify(nextList)) {
+              const prevX = window.scrollX;
+              const prevY = window.scrollY;
+              state.tournaments = nextList;
+              render();
+              window.scrollTo(prevX, prevY);
+            }
+          })
+          .catch(() => {});
+      }
+    }, 3000);
+  }
+  if (!_homeSyncInterval) {
+    _homeSyncInterval = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.view === 'tournament' && state.bundle?.tournament) {
+        connectTournamentRealtime();
+        syncCurrentTournamentBundle();
+      }
+    });
   }
 }
 
@@ -990,6 +1153,7 @@ function bindTournamentsListView() {
 
 async function loadTournamentsListView(opts = {}) {
   const safeOpts = opts && !(opts instanceof Event) ? opts : {};
+  disconnectTournamentRealtime();
   const tRes = await api('/api/tournaments');
   state.tournaments = tRes.tournaments || [];
   state.bundle = null;
@@ -1035,6 +1199,7 @@ function bindEventsView() {
 
 async function loadEventsView(opts = {}) {
   const safeOpts = opts && !(opts instanceof Event) ? opts : {};
+  disconnectTournamentRealtime();
   const eRes = await api('/api/community-events').catch(() => ({ events: [] }));
   state.events = eRes.events || [];
   state.bundle = null;
@@ -3180,6 +3345,7 @@ function exportMatchPng(m) {
 
 async function loadHome(opts = {}) {
   const safeOpts = opts && !(opts instanceof Event) ? opts : {};
+  disconnectTournamentRealtime();
   state.view = 'home';
   state.bundle = null;
   state.publicMode = false;

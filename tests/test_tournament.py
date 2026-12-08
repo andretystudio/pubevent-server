@@ -608,6 +608,67 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertIsNone(cleared["matches"][0]["live_remaining_seconds"])
         self.assertFalse(cleared["matches"][0]["timer_running"])
 
+    def test_realtime_sse_stream_pushes_score_update(self) -> None:
+        status, created = self._req(
+            "POST",
+            "/api/tournaments",
+            {
+                "name": "Turnamen Live SSE",
+                "sport": "Futsal",
+                "format": "league",
+                "admin_pin": "1122",
+                "teams": ["Alpha", "Beta"],
+                "auto_generate": True,
+            },
+        )
+        self.assertEqual(status, 201)
+        tid = created["tournament"]["id"]
+        share_code = created["tournament"]["share_code"]
+        token = created["admin_token"]
+        mid = created["matches"][0]["id"]
+
+        # Verify ?once=1 public stream endpoint
+        with urlopen(f"http://127.0.0.1:{self.port}/api/public/{share_code}/stream?once=1", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/event-stream", resp.headers.get("Content-Type", ""))
+            body = resp.read().decode("utf-8")
+            self.assertIn("event: sync", body)
+
+        # Verify persistent SSE stream pushes event: update immediately upon score PATCH
+        got_events: list[str] = []
+        ready_ev = threading.Event()
+        done_ev = threading.Event()
+
+        def listen_sse() -> None:
+            with urlopen(f"http://127.0.0.1:{self.port}/api/tournaments/{tid}/stream", timeout=10) as resp:
+                while not done_ev.is_set():
+                    raw_line = resp.readline()
+                    if not raw_line:
+                        break
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if line:
+                        got_events.append(line)
+                    if line == "event: sync":
+                        ready_ev.set()
+                    if line == "event: update":
+                        done_ev.set()
+                        break
+
+        t = threading.Thread(target=listen_sse, daemon=True)
+        t.start()
+        self.assertTrue(ready_ev.wait(timeout=3.0), "SSE stream did not emit initial sync event")
+
+        patch_status, patched = self._req(
+            "PATCH",
+            f"/api/matches/{mid}",
+            {"home_score": 3, "away_score": 2, "status": "live"},
+            token=token,
+        )
+        self.assertEqual(patch_status, 200)
+        self.assertEqual(patched["matches"][0]["home_score"], 3)
+        self.assertTrue(done_ev.wait(timeout=3.0), f"SSE stream did not push update event; got: {got_events}")
+        self.assertIn("event: update", got_events)
+
 
 if __name__ == "__main__":
     unittest.main()
