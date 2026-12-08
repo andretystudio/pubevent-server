@@ -76,7 +76,7 @@ function openExitConfirmModal() {
       </p>
       <div style="display:flex; gap:8px;">
         <button class="btn btn-sm" id="btnCancelExitApp" type="button" style="flex:1; padding:8px 10px;">Batal</button>
-        <button class="btn btn-sm btn-danger" id="btnConfirmExitApp" type="button" style="flex:1; padding:8px 10px;">Keluar</button>
+        <button class="btn btn-sm btn-danger" id="btnConfirmExitApp" type="button" style="flex:1; padding:8px 10px; color:#000000;">Keluar</button>
       </div>
     </div>
   `,
