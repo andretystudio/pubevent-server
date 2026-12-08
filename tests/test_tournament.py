@@ -485,6 +485,51 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(deleted["ok"])
 
+    def test_firebase_config_and_presence_api(self) -> None:
+        status, fb = self._req("GET", "/api/firebase-config")
+        self.assertEqual(status, 200)
+        self.assertIn("enabled", fb)
+        self.assertIn("mode", fb)
+
+        status, p1 = self._req(
+            "POST",
+            "/api/presence",
+            {"client_id": "test-web-1", "platform": "Web", "page": "home"},
+        )
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(p1["online_count"], 1)
+
+        status, p2 = self._req(
+            "POST",
+            "/api/presence",
+            {"client_id": "test-and-1", "platform": "Android", "page": "home"},
+        )
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(p2["by_platform"]["Web"], 1)
+        self.assertGreaterEqual(p2["by_platform"]["Android"], 1)
+
+        status, p_off = self._req(
+            "POST",
+            "/api/presence",
+            {"client_id": "test-and-1", "offline": True},
+        )
+        self.assertEqual(status, 200)
+        self._req("POST", "/api/presence", {"client_id": "test-web-1", "offline": True})
+
+        old_url = os.environ.get("FIREBASE_DATABASE_URL")
+        os.environ["FIREBASE_DATABASE_URL"] = "https://pubevent-test-default-rtdb.firebaseio.com/"
+        try:
+            status, fb_on = self._req("GET", "/api/firebase-config")
+            self.assertEqual(status, 200)
+            self.assertTrue(fb_on["enabled"])
+            self.assertEqual(fb_on["mode"], "firebase")
+            self.assertEqual(fb_on["config"]["databaseURL"], "https://pubevent-test-default-rtdb.firebaseio.com")
+        finally:
+            if old_url is None:
+                os.environ.pop("FIREBASE_DATABASE_URL", None)
+            else:
+                os.environ["FIREBASE_DATABASE_URL"] = old_url
+
 
 if __name__ == "__main__":
     unittest.main()

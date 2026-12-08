@@ -42,6 +42,10 @@
         <div class="topbar-actions">
           <button class="btn btn-sm hidden" id="btnBackHome" type="button">← Semua Turnamen</button>
           <button class="btn btn-sm hidden" id="btnTogglePublicMode" type="button" title="Pratinjau Mode Penonton">👁️ Mode Penonton</button>
+          <button class="btn btn-sm online-pill" id="btnOnlineStatus" type="button" title="Lihat pengguna yang sedang online">
+            <span class="online-dot" aria-hidden="true"></span>
+            <span id="onlineCountLabel">1 Online</span>
+          </button>
           <button class="btn btn-icon btn-sm" id="btnThemeToggle" type="button" title="Ubah Tema">🌙</button>
         </div>
       </div>
@@ -69,6 +73,10 @@
         <button class="drawer-item" data-drawer-action="contact" type="button"><span class="drawer-ico">📞</span><span>Hubungi Kami</span></button>
       </nav>
       <div class="drawer-foot">
+        <button class="drawer-online" id="drawerOnlineSummary" type="button">
+          <span class="online-dot" aria-hidden="true"></span>
+          <span id="drawerOnlineText">1 User Online</span>
+        </button>
         <div>PubEvent v1.0.0</div>
         <div class="drawer-credit">Created by H Rudi &amp; Publisher Photosport</div>
       </div>

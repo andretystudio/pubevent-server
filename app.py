@@ -11,6 +11,8 @@ import re
 import secrets
 import socket
 import sys
+import threading
+import time
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +36,79 @@ from tournament_engine import (
 )
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+FIREBASE_CONFIG_PATH = os.environ.get("PUBEVENT_FIREBASE_CONFIG") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "firebase_config.json"
+)
+_PRESENCE_TTL_SECONDS = 45.0
+_PRESENCE_LOCK = threading.Lock()
+_PRESENCE_STORE: dict[str, dict[str, Any]] = {}
+
+
+def _load_firebase_config() -> dict[str, Any]:
+    """Load public Firebase Web SDK config from env vars or firebase_config.json."""
+    cfg: dict[str, str] = {}
+    raw_json = (os.environ.get("FIREBASE_CONFIG_JSON") or "").strip()
+    if raw_json:
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict):
+                for k, v in parsed.items():
+                    if isinstance(v, str) and v.strip():
+                        cfg[k] = v.strip()
+        except Exception:
+            pass
+    elif os.path.isfile(FIREBASE_CONFIG_PATH):
+        try:
+            with open(FIREBASE_CONFIG_PATH, "r", encoding="utf-8-sig") as f:
+                parsed = json.load(f)
+            if isinstance(parsed, dict):
+                for k, v in parsed.items():
+                    if isinstance(v, str) and v.strip():
+                        cfg[k] = v.strip()
+        except Exception:
+            pass
+
+    env_map = {
+        "apiKey": "FIREBASE_API_KEY",
+        "authDomain": "FIREBASE_AUTH_DOMAIN",
+        "databaseURL": "FIREBASE_DATABASE_URL",
+        "projectId": "FIREBASE_PROJECT_ID",
+        "storageBucket": "FIREBASE_STORAGE_BUCKET",
+        "messagingSenderId": "FIREBASE_MESSAGING_SENDER_ID",
+        "appId": "FIREBASE_APP_ID",
+    }
+    for key, env_name in env_map.items():
+        val = (os.environ.get(env_name) or "").strip()
+        if val:
+            cfg[key] = val
+
+    db_url = (cfg.get("databaseURL") or "").strip().rstrip("/")
+    if db_url:
+        cfg["databaseURL"] = db_url
+    enabled = bool(db_url.startswith("https://") or db_url.startswith("http://"))
+    return {
+        "enabled": enabled,
+        "mode": "firebase" if enabled else "server",
+        "config": cfg if enabled else {},
+    }
+
+
+def _snapshot_presence(now: float | None = None) -> dict[str, Any]:
+    """Prune stale clients and return active online presence summary."""
+    ts = time.monotonic() if now is None else now
+    cutoff = ts - _PRESENCE_TTL_SECONDS
+    by_platform = {"Web": 0, "Android": 0, "iOS": 0}
+    with _PRESENCE_LOCK:
+        stale_keys = [k for k, v in _PRESENCE_STORE.items() if v.get("last_seen", 0.0) < cutoff]
+        for k in stale_keys:
+            _PRESENCE_STORE.pop(k, None)
+        for item in _PRESENCE_STORE.values():
+            plat = item.get("platform") or "Web"
+            if plat not in by_platform:
+                plat = "Web"
+            by_platform[plat] += 1
+        online_count = len(_PRESENCE_STORE)
+    return {"online_count": online_count, "by_platform": by_platform, "mode": "server"}
 
 
 class ApiError(Exception):
@@ -511,6 +586,36 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
         req_token = (self.headers.get("X-Admin-Token") or "").strip()
 
         try:
+            if method == "GET" and path == "/api/firebase-config":
+                self._send_json(_load_firebase_config())
+                return
+
+            if method == "GET" and path == "/api/presence":
+                self._send_json(_snapshot_presence())
+                return
+
+            if method == "POST" and path == "/api/presence":
+                payload = self._read_json()
+                client_id = (payload.get("client_id") or "").strip()[:64]
+                if client_id:
+                    now_ts = time.monotonic()
+                    if payload.get("offline"):
+                        with _PRESENCE_LOCK:
+                            _PRESENCE_STORE.pop(client_id, None)
+                    else:
+                        plat = (payload.get("platform") or "Web").strip()
+                        if plat not in ("Web", "Android", "iOS"):
+                            plat = "Web"
+                        page = (payload.get("page") or "home").strip()[:40]
+                        with _PRESENCE_LOCK:
+                            _PRESENCE_STORE[client_id] = {
+                                "platform": plat,
+                                "page": page,
+                                "last_seen": now_ts,
+                            }
+                self._send_json(_snapshot_presence())
+                return
+
             with db_session(self.db_path) as conn:
                 if method == "GET" and path == "/api/health":
                     self._send_json({"ok": True, "service": "PubEvent", "db_backend": get_db_backend(self.db_path)})

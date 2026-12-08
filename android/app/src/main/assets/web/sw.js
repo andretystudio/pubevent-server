@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pubevent-shell-v43';
+const CACHE_NAME = 'pubevent-shell-v44';
 const SHELL_ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon.svg', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -19,7 +19,12 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith('/api/') || url.pathname.endsWith('.apk') || url.pathname.endsWith('.mobileconfig')) {
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.endsWith('.apk') ||
+    url.pathname.endsWith('.mobileconfig')
+  ) {
     return;
   }
   event.respondWith(

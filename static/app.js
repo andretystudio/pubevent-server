@@ -35,6 +35,11 @@ const state = {
   publicMode: false,
   publicCodeLock: null,
   networkInfo: null,
+  presence: {
+    count: 1,
+    byPlatform: { Web: 1, Android: 0, iOS: 0 },
+    mode: 'server',
+  },
   theme: localStorage.getItem('copakita_theme') || 'light',
 };
 
@@ -56,6 +61,197 @@ function getVoterToken() {
     localStorage.setItem('copakita_voter_token', tok);
   }
   return tok;
+}
+
+function getPresenceClientId() {
+  let cid = '';
+  try {
+    cid = sessionStorage.getItem('pubevent_presence_id') || '';
+    if (!cid) {
+      cid = 'u_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      sessionStorage.setItem('pubevent_presence_id', cid);
+    }
+  } catch {
+    cid = getVoterToken();
+  }
+  return cid;
+}
+
+function detectClientPlatform() {
+  const ua = navigator.userAgent || '';
+  if (ua.includes('PubEventiOS') || (/iPhone|iPad|iPod/i.test(ua) && !window.MSStream)) {
+    return 'iOS';
+  }
+  if (window.PubEventNative || /Android/i.test(ua)) {
+    return 'Android';
+  }
+  return 'Web';
+}
+
+function updateOnlineUi() {
+  const count = Math.max(1, Number(state.presence.count) || 1);
+  const byPlat = state.presence.byPlatform || { Web: count, Android: 0, iOS: 0 };
+  const label = document.getElementById('onlineCountLabel');
+  if (label) label.textContent = `${count} Online`;
+  const drawerText = document.getElementById('drawerOnlineText');
+  if (drawerText) drawerText.textContent = `${count} User Online`;
+
+  const mTotal = document.getElementById('onlineModalTotal');
+  if (mTotal) mTotal.textContent = String(count);
+  const mWeb = document.getElementById('onlineModalWeb');
+  if (mWeb) mWeb.textContent = String(byPlat.Web || 0);
+  const mAnd = document.getElementById('onlineModalAndroid');
+  if (mAnd) mAnd.textContent = String(byPlat.Android || 0);
+  const mIos = document.getElementById('onlineModalIos');
+  if (mIos) mIos.textContent = String(byPlat.iOS || 0);
+}
+
+function openOnlineUsersModal() {
+  const count = Math.max(1, Number(state.presence.count) || 1);
+  const byPlat = state.presence.byPlatform || { Web: count, Android: 0, iOS: 0 };
+  const isFirebase = state.presence.mode === 'firebase';
+  const modeLabel = isFirebase
+    ? 'Firebase Realtime Database (Aktif)'
+    : 'Server Live Presence (Siap disambungkan ke Firebase)';
+  showModal(`
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">🟢 User Sedang Online</h3>
+        <button class="btn btn-sm" data-close-modal type="button">✕</button>
+      </div>
+      <div class="card" style="background:var(--primary-soft); border:1px solid rgba(16,185,129,0.35); padding:16px; text-align:center; margin-bottom:12px;">
+        <div style="font-size:2rem; font-weight:800; color:var(--primary); line-height:1.1;" id="onlineModalTotal">${count}</div>
+        <div style="font-size:0.82rem; font-weight:700; color:var(--text-muted); margin-top:4px;">Pengguna Aktif Sekarang</div>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:12px;">
+        <div class="card" style="background:var(--surface-2); padding:10px; text-align:center;">
+          <div style="font-size:1.15rem; font-weight:800;" id="onlineModalWeb">${byPlat.Web || 0}</div>
+          <div style="font-size:0.75rem; color:var(--text-muted);">🌐 Web</div>
+        </div>
+        <div class="card" style="background:var(--surface-2); padding:10px; text-align:center;">
+          <div style="font-size:1.15rem; font-weight:800;" id="onlineModalAndroid">${byPlat.Android || 0}</div>
+          <div style="font-size:0.75rem; color:var(--text-muted);">🤖 Android</div>
+        </div>
+        <div class="card" style="background:var(--surface-2); padding:10px; text-align:center;">
+          <div style="font-size:1.15rem; font-weight:800;" id="onlineModalIos">${byPlat.iOS || 0}</div>
+          <div style="font-size:0.75rem; color:var(--text-muted);">🍏 iOS</div>
+        </div>
+      </div>
+      <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:12px;">
+        Status Pelacakan: <strong>${esc(modeLabel)}</strong>
+      </div>
+      <button class="btn btn-primary" data-close-modal type="button" style="width:100%;">Tutup</button>
+    </div>
+  `);
+}
+
+function loadExternalScript(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      resolve();
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(`Gagal memuat ${src}`));
+    document.head.appendChild(s);
+  });
+}
+
+let _serverPresenceStarted = false;
+function startServerPresenceFallback() {
+  if (_serverPresenceStarted) return;
+  _serverPresenceStarted = true;
+  const clientId = getPresenceClientId();
+  const platform = detectClientPlatform();
+
+  const ping = async () => {
+    try {
+      const res = await fetch('/api/presence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: clientId, platform, page: state.view }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        state.presence.count = data.online_count || 1;
+        state.presence.byPlatform = data.by_platform || { Web: 1, Android: 0, iOS: 0 };
+        state.presence.mode = 'server';
+        updateOnlineUi();
+      }
+    } catch (_) {}
+  };
+
+  ping();
+  setInterval(ping, 18000);
+  window.addEventListener('pagehide', () => {
+    if (navigator.sendBeacon) {
+      const blob = new Blob([JSON.stringify({ client_id: clientId, offline: true })], { type: 'application/json' });
+      navigator.sendBeacon('/api/presence', blob);
+    }
+  });
+}
+
+async function initPresence() {
+  const clientId = getPresenceClientId();
+  const platform = detectClientPlatform();
+  try {
+    const fb = await api('/api/firebase-config');
+    if (fb && fb.enabled && fb.config && fb.config.databaseURL) {
+      let firebaseSynced = false;
+      const fallbackTimer = setTimeout(() => {
+        if (!firebaseSynced) startServerPresenceFallback();
+      }, 8000);
+
+      await loadExternalScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
+      await loadExternalScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js');
+      if (window.firebase) {
+        if (!window.firebase.apps.length) {
+          window.firebase.initializeApp(fb.config);
+        }
+        const rtdb = window.firebase.database();
+        const onlineRootRef = rtdb.ref('pubevent_online');
+        const myRef = onlineRootRef.child(clientId);
+        const connectedRef = rtdb.ref('.info/connected');
+
+        connectedRef.on('value', (snap) => {
+          if (snap.val() === true) {
+            myRef.onDisconnect().remove();
+            myRef.set({
+              platform,
+              page: state.view,
+              updatedAt: window.firebase.database.ServerValue.TIMESTAMP,
+            }).catch(() => {});
+          }
+        });
+
+        onlineRootRef.on('value', (snap) => {
+          firebaseSynced = true;
+          clearTimeout(fallbackTimer);
+          const val = snap.val() || {};
+          const byPlat = { Web: 0, Android: 0, iOS: 0 };
+          let total = 0;
+          Object.values(val).forEach((entry) => {
+            total += 1;
+            const p = entry && byPlat.hasOwnProperty(entry.platform) ? entry.platform : 'Web';
+            byPlat[p] += 1;
+          });
+          state.presence.count = Math.max(1, total);
+          state.presence.byPlatform = byPlat;
+          state.presence.mode = 'firebase';
+          updateOnlineUi();
+        }, () => {
+          clearTimeout(fallbackTimer);
+          startServerPresenceFallback();
+        });
+        return;
+      }
+    }
+  } catch (_) {}
+  startServerPresenceFallback();
 }
 
 function getVotedPollsMap() {
@@ -2358,6 +2554,13 @@ async function init() {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
   api('/api/network-info').then((info) => { state.networkInfo = info; }).catch(() => {});
+
+  document.getElementById('btnOnlineStatus')?.addEventListener('click', openOnlineUsersModal);
+  document.getElementById('drawerOnlineSummary')?.addEventListener('click', () => {
+    closeDrawer();
+    openOnlineUsersModal();
+  });
+  initPresence();
 
   document.getElementById('btnDrawerToggle')?.addEventListener('click', openDrawer);
   document.getElementById('btnDrawerClose')?.addEventListener('click', closeDrawer);
