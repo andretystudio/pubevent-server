@@ -484,11 +484,35 @@ def record_match_result(
     notes = payload.get("notes", match["notes"])
 
     now_ts = time.time()
+    cur_dur = match.get("duration_seconds")
+    if cur_dur is not None:
+        cur_dur = max(0, min(int(cur_dur), 24 * 3600))
+        if cur_dur == 0:
+            cur_dur = None
+
+    if "duration_seconds" in payload:
+        raw_dur = payload["duration_seconds"]
+        if raw_dur in (None, "", 0, "0"):
+            next_dur = None
+        else:
+            next_dur = max(1, min(int(raw_dur), 24 * 3600))
+    elif "duration_minutes" in payload:
+        raw_dm = payload["duration_minutes"]
+        if raw_dm in (None, "", 0, "0"):
+            next_dur = None
+        else:
+            dm_sec = int(round(float(raw_dm) * 60))
+            next_dur = None if dm_sec <= 0 else min(dm_sec, 24 * 3600)
+    else:
+        next_dur = cur_dur
+
     cur_elapsed = match.get("elapsed_seconds")
     cur_started = match.get("timer_started_at")
     if cur_elapsed is not None and cur_started is not None and match["status"] == "live":
         delta = max(0, int(now_ts - float(cur_started)))
         cur_elapsed = min(24 * 3600, max(0, int(cur_elapsed)) + delta)
+        if cur_dur is not None and cur_elapsed >= cur_dur:
+            cur_elapsed = cur_dur
     elif cur_elapsed is not None:
         cur_elapsed = min(24 * 3600, max(0, int(cur_elapsed)))
 
@@ -505,8 +529,23 @@ def record_match_result(
     else:
         next_elapsed = cur_elapsed
 
-    timer_touched = ("elapsed_seconds" in payload) or ("elapsed_minutes" in payload)
-    if next_elapsed is None or status != "live":
+    if next_elapsed is not None and next_dur is not None and next_elapsed > next_dur:
+        next_elapsed = next_dur
+    if (
+        next_elapsed is None
+        and "duration_seconds" not in payload
+        and "duration_minutes" not in payload
+    ):
+        next_dur = None
+
+    timer_touched = (
+        ("elapsed_seconds" in payload)
+        or ("elapsed_minutes" in payload)
+        or ("duration_seconds" in payload)
+        or ("duration_minutes" in payload)
+    )
+    target_reached = next_elapsed is not None and next_dur is not None and next_elapsed >= next_dur
+    if next_elapsed is None or target_reached or status != "live":
         next_started = None
     elif "timer_running" in payload:
         next_started = now_ts if bool(payload["timer_running"]) else None
@@ -560,7 +599,7 @@ def record_match_result(
             home_penalty = ?, away_penalty = ?,
             winner_team_id = ?, status = ?,
             match_date = ?, match_time = ?, venue = ?, notes = ?,
-            elapsed_seconds = ?, timer_started_at = ?
+            elapsed_seconds = ?, duration_seconds = ?, timer_started_at = ?
         WHERE id = ?
         """,
         (
@@ -575,6 +614,7 @@ def record_match_result(
             venue or "",
             notes or "",
             next_elapsed,
+            next_dur,
             next_started,
             match_id,
         ),

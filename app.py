@@ -288,14 +288,22 @@ def fetch_tournament_bundle(conn: DbConnection, tournament_id: int, req_token: s
     matches: list[dict[str, Any]] = []
     for m in raw_matches:
         el = m.get("elapsed_seconds")
+        dur = m.get("duration_seconds")
+        dur_clean = max(1, min(int(dur), 24 * 3600)) if dur is not None and int(dur) > 0 else None
         started = m.get("timer_started_at")
         is_timer_running = bool(el is not None and started is not None and m["status"] == "live")
         if is_timer_running:
             delta = max(0, int(now_ts - float(started)))
             live_elapsed = min(24 * 3600, max(0, int(el)) + delta)
+            if dur_clean is not None and live_elapsed >= dur_clean:
+                live_elapsed = dur_clean
+                is_timer_running = False
         else:
             live_elapsed = max(0, int(el)) if el is not None else None
+            if live_elapsed is not None and dur_clean is not None and live_elapsed > dur_clean:
+                live_elapsed = dur_clean
         m["live_elapsed_seconds"] = live_elapsed
+        m["duration_seconds"] = dur_clean
         m["timer_running"] = is_timer_running
 
         home_team = team_map.get(m["home_team_id"]) if m["home_team_id"] else None

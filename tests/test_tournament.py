@@ -566,30 +566,45 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertIsNone(created["matches"][0]["live_elapsed_seconds"])
         self.assertFalse(created["matches"][0]["timer_running"])
 
-        # Starting from 00:00 should run count-up clock cleanly
+        # Starting from 00:00 with 15-minute (900s) target duration
         status, started_zero = self._req(
             "PATCH",
             f"/api/matches/{mid}",
-            {"status": "live", "elapsed_seconds": 0, "timer_running": True},
+            {"status": "live", "elapsed_seconds": 0, "duration_seconds": 900, "timer_running": True},
             token=token,
         )
         self.assertEqual(status, 200)
         m0 = started_zero["matches"][0]
         self.assertTrue(m0["timer_running"])
+        self.assertEqual(m0["duration_seconds"], 900)
         self.assertIsNotNone(m0["live_elapsed_seconds"])
         self.assertGreaterEqual(m0["live_elapsed_seconds"], 0)
         self.assertLess(m0["live_elapsed_seconds"], 5)
 
-        # Setting 2nd half start (45:00 = 2700s) counts up from 2700
+        # Reaching target duration (e.g. elapsed == duration) stops clock at target
+        status, finished_target = self._req(
+            "PATCH",
+            f"/api/matches/{mid}",
+            {"status": "live", "elapsed_seconds": 900, "duration_seconds": 900, "timer_running": True},
+            token=token,
+        )
+        self.assertEqual(status, 200)
+        m_done = finished_target["matches"][0]
+        self.assertEqual(m_done["live_elapsed_seconds"], 900)
+        self.assertEqual(m_done["duration_seconds"], 900)
+        self.assertFalse(m_done["timer_running"])
+
+        # Setting 2nd half unlimited stopwatch (45:00 = 2700s, duration_seconds=None)
         status, updated = self._req(
             "PATCH",
             f"/api/matches/{mid}",
-            {"status": "live", "elapsed_seconds": 2700, "timer_running": True},
+            {"status": "live", "elapsed_seconds": 2700, "duration_seconds": None, "timer_running": True},
             token=token,
         )
         self.assertEqual(status, 200)
         m1 = updated["matches"][0]
         self.assertTrue(m1["timer_running"])
+        self.assertIsNone(m1["duration_seconds"])
         self.assertIsNotNone(m1["live_elapsed_seconds"])
         self.assertGreaterEqual(m1["live_elapsed_seconds"], 2700)
         self.assertLess(m1["live_elapsed_seconds"], 2710)
@@ -619,15 +634,16 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(paused["matches"][0]["live_elapsed_seconds"])
         self.assertGreaterEqual(paused["matches"][0]["live_elapsed_seconds"], 2700)
 
-        # Clearing timer resets live_elapsed_seconds to None
+        # Clearing timer resets live_elapsed_seconds and duration_seconds to None
         status, cleared = self._req(
             "PATCH",
             f"/api/matches/{mid}",
-            {"elapsed_seconds": None, "timer_running": False},
+            {"elapsed_seconds": None, "duration_seconds": None, "timer_running": False},
             token=token,
         )
         self.assertEqual(status, 200)
         self.assertIsNone(cleared["matches"][0]["live_elapsed_seconds"])
+        self.assertIsNone(cleared["matches"][0]["duration_seconds"])
         self.assertFalse(cleared["matches"][0]["timer_running"])
 
     def test_realtime_sse_stream_pushes_score_update(self) -> None:
