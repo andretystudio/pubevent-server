@@ -820,6 +820,7 @@ function triggerMatchEndAlarm(m, dur) {
 
   const banner = document.createElement('div');
   banner.className = 'match-alarm-banner';
+  banner.dataset.alarmMatchId = String(m.id);
   banner.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <strong style="color:var(--danger); font-size:0.95rem;">⏰ WAKTU SELESAI (${esc(durLabel)})</strong>
@@ -839,6 +840,18 @@ function triggerMatchEndAlarm(m, dur) {
     btn.addEventListener('click', () => {
       stopMatchEndAlarm();
       banner.remove();
+      if (isEditable()) {
+        api(`/api/matches/${m.id}`, {
+          method: 'PATCH',
+          body: { alarm_muted: true },
+        })
+          .then((fresh) => {
+            if (fresh && fresh.tournament?.id === state.bundle?.tournament?.id) {
+              state.bundle = fresh;
+            }
+          })
+          .catch(() => {});
+      }
     });
   });
 
@@ -847,7 +860,7 @@ function triggerMatchEndAlarm(m, dur) {
     try {
       state.bundle = await api(`/api/matches/${m.id}`, {
         method: 'PATCH',
-        body: { status: 'finished' },
+        body: { status: 'finished', alarm_muted: true },
       });
       banner.remove();
       showToast('Pertandingan ditandai selesai!');
@@ -872,19 +885,40 @@ function triggerMatchEndAlarm(m, dur) {
   }
 }
 
+function dismissMatchAlarmUi(matchId, runKey) {
+  if (runKey) markFiredMatchAlarm(runKey);
+  let removed = false;
+  document.querySelectorAll(`.match-alarm-banner[data-alarm-match-id="${matchId}"]`).forEach((el) => {
+    el.remove();
+    removed = true;
+  });
+  if (removed && document.querySelectorAll('.match-alarm-banner').length === 0) {
+    stopMatchEndAlarm();
+  }
+}
+
 function checkMatchEndAlarms(matches) {
   if (!Array.isArray(matches)) return;
   const nowEpochSec = Date.now() / 1000;
   for (const m of matches) {
     const dur = getMatchDurationSeconds(m);
     const sec = getMatchElapsedSeconds(m);
+    const runKey = dur !== null ? `${m.id}:${m.timer_started_at || 'manual'}:${dur}` : '';
+
+    if (m.status !== 'live' || m.alarm_muted || dur === null || sec === null || sec < dur) {
+      if (m.status !== 'live' || m.alarm_muted) {
+        dismissMatchAlarmUi(m.id, runKey);
+      } else if (dur === null || sec === null || sec < dur) {
+        dismissMatchAlarmUi(m.id, '');
+      }
+    }
+
     if (dur === null || sec === null) continue;
-    const runKey = `${m.id}:${m.timer_started_at || 'manual'}:${dur}`;
     if (m.status === 'live' && m.timer_running && sec < dur) {
       _observedRunningTimers.add(runKey);
       continue;
     }
-    if (m.status !== 'live' || sec < dur) continue;
+    if (m.status !== 'live' || m.alarm_muted || sec < dur) continue;
     if (hasFiredMatchAlarm(runKey)) continue;
     const endEpochSec = m.timer_started_at ? Number(m.timer_started_at) + dur : null;
     const justFinishedRecently =
@@ -925,6 +959,7 @@ function matchSyncSignature(m) {
     m.elapsed_seconds,
     m.duration_seconds,
     m.timer_started_at,
+    m.alarm_muted,
   ]);
 }
 

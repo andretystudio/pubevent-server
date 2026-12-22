@@ -305,6 +305,7 @@ def fetch_tournament_bundle(conn: DbConnection, tournament_id: int, req_token: s
         m["live_elapsed_seconds"] = live_elapsed
         m["duration_seconds"] = dur_clean
         m["timer_running"] = is_timer_running
+        m["alarm_muted"] = bool(m.get("alarm_muted"))
 
         home_team = team_map.get(m["home_team_id"]) if m["home_team_id"] else None
         away_team = team_map.get(m["away_team_id"]) if m["away_team_id"] else None

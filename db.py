@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS matches (
     elapsed_seconds INTEGER,
     duration_seconds INTEGER,
     timer_started_at REAL,
+    alarm_muted INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
     FOREIGN KEY (home_team_id) REFERENCES teams(id) ON DELETE SET NULL,
     FOREIGN KEY (away_team_id) REFERENCES teams(id) ON DELETE SET NULL,
@@ -286,6 +287,7 @@ MYSQL_TABLE_STATEMENTS: list[str] = [
         elapsed_seconds INT NULL,
         duration_seconds INT NULL,
         timer_started_at DOUBLE NULL,
+        alarm_muted TINYINT(1) NOT NULL DEFAULT 0,
         INDEX idx_matches_tournament (tournament_id),
         CONSTRAINT fk_matches_tournament FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
         CONSTRAINT fk_matches_home_team FOREIGN KEY (home_team_id) REFERENCES teams(id) ON DELETE SET NULL,
@@ -691,6 +693,8 @@ def _init_mysql_db(db_path: str | None = None) -> None:
             conn.execute("ALTER TABLE matches ADD COLUMN duration_seconds INT NULL")
         if "timer_started_at" not in m_cols:
             conn.execute("ALTER TABLE matches ADD COLUMN timer_started_at DOUBLE NULL")
+        if "alarm_muted" not in m_cols:
+            conn.execute("ALTER TABLE matches ADD COLUMN alarm_muted TINYINT(1) NOT NULL DEFAULT 0")
 
 
 def init_db(db_path: str | None = None) -> None:
@@ -729,6 +733,8 @@ def init_db(db_path: str | None = None) -> None:
             conn.execute("ALTER TABLE matches ADD COLUMN duration_seconds INTEGER")
         if "timer_started_at" not in m_cols:
             conn.execute("ALTER TABLE matches ADD COLUMN timer_started_at REAL")
+        if "alarm_muted" not in m_cols:
+            conn.execute("ALTER TABLE matches ADD COLUMN alarm_muted INTEGER NOT NULL DEFAULT 0")
 
 
 def row_to_dict(row: Any) -> dict | None:

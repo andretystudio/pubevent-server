@@ -554,6 +554,16 @@ def record_match_result(
     else:
         next_started = now_ts if cur_started is not None else None
 
+    cur_alarm_muted = bool(match.get("alarm_muted"))
+    if "alarm_muted" in payload:
+        next_alarm_muted = 1 if bool(payload["alarm_muted"]) else 0
+    elif status == "finished":
+        next_alarm_muted = 1
+    elif next_elapsed is None or next_started is not None or (timer_touched and not target_reached):
+        next_alarm_muted = 0
+    else:
+        next_alarm_muted = 1 if cur_alarm_muted else 0
+
     winner_id: int | None = None
     loser_id: int | None = None
     home_id = match["home_team_id"]
@@ -599,7 +609,7 @@ def record_match_result(
             home_penalty = ?, away_penalty = ?,
             winner_team_id = ?, status = ?,
             match_date = ?, match_time = ?, venue = ?, notes = ?,
-            elapsed_seconds = ?, duration_seconds = ?, timer_started_at = ?
+            elapsed_seconds = ?, duration_seconds = ?, timer_started_at = ?, alarm_muted = ?
         WHERE id = ?
         """,
         (
@@ -616,6 +626,7 @@ def record_match_result(
             next_elapsed,
             next_dur,
             next_started,
+            next_alarm_muted,
             match_id,
         ),
     )

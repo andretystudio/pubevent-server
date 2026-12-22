@@ -593,6 +593,28 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(m_done["live_elapsed_seconds"], 900)
         self.assertEqual(m_done["duration_seconds"], 900)
         self.assertFalse(m_done["timer_running"])
+        self.assertFalse(m_done["alarm_muted"])
+
+        # Admin muting alarm syncs alarm_muted=True across all devices
+        status, muted = self._req(
+            "PATCH",
+            f"/api/matches/{mid}",
+            {"alarm_muted": True},
+            token=token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(muted["matches"][0]["alarm_muted"])
+
+        # Restarting timer clears alarm_muted back to False
+        status, restarted = self._req(
+            "PATCH",
+            f"/api/matches/{mid}",
+            {"status": "live", "elapsed_seconds": 0, "duration_seconds": 900, "timer_running": True},
+            token=token,
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(restarted["matches"][0]["alarm_muted"])
+        self.assertTrue(restarted["matches"][0]["timer_running"])
 
         # Setting 2nd half unlimited stopwatch (45:00 = 2700s, duration_seconds=None)
         status, updated = self._req(
