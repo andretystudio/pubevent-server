@@ -227,6 +227,34 @@ const _seenMsgKeys = new Set();
 let _msgAudioCtx = null;
 let _ringTimer = null;
 let _pendingRingOnUnlock = false;
+let _matchAlarmTimer = null;
+let _pendingMatchAlarmOnUnlock = false;
+const _observedRunningTimers = new Set();
+const _firedMatchAlarmKeys = new Set();
+
+function hasFiredMatchAlarm(key) {
+  if (_firedMatchAlarmKeys.has(key)) return true;
+  try {
+    const raw = sessionStorage.getItem('pubevent_fired_alarms');
+    const arr = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(arr) && arr.includes(key)) {
+      _firedMatchAlarmKeys.add(key);
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function markFiredMatchAlarm(key) {
+  _firedMatchAlarmKeys.add(key);
+  try {
+    const raw = sessionStorage.getItem('pubevent_fired_alarms');
+    const arr = raw ? JSON.parse(raw) : [];
+    const next = Array.isArray(arr) ? arr.slice(-40) : [];
+    if (!next.includes(key)) next.push(key);
+    sessionStorage.setItem('pubevent_fired_alarms', JSON.stringify(next));
+  } catch (_) {}
+}
 
 function getMessageAudioCtx() {
   const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -243,6 +271,87 @@ function stopMessageRingtone() {
     _ringTimer = null;
   }
   _pendingRingOnUnlock = false;
+}
+
+function stopMatchEndAlarm() {
+  if (_matchAlarmTimer) {
+    clearInterval(_matchAlarmTimer);
+    _matchAlarmTimer = null;
+  }
+  _pendingMatchAlarmOnUnlock = false;
+  if (navigator.vibrate) {
+    try {
+      navigator.vibrate(0);
+    } catch (_) {}
+  }
+}
+
+function playSingleMatchAlarmBurst(ctx) {
+  const now = ctx.currentTime;
+  const tones = [
+    { freq: 880, start: 0.0, dur: 0.16, type: 'triangle' },
+    { freq: 1174.66, start: 0.0, dur: 0.16, type: 'sine' },
+    { freq: 880, start: 0.2, dur: 0.16, type: 'triangle' },
+    { freq: 1174.66, start: 0.2, dur: 0.16, type: 'sine' },
+    { freq: 1046.5, start: 0.4, dur: 0.36, type: 'triangle' },
+    { freq: 1567.98, start: 0.4, dur: 0.36, type: 'sine' },
+  ];
+  tones.forEach((t) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = t.type;
+    osc.frequency.setValueAtTime(t.freq, now + t.start);
+    gain.gain.setValueAtTime(0.0001, now + t.start);
+    gain.gain.exponentialRampToValueAtTime(0.32, now + t.start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + t.start + t.dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now + t.start);
+    osc.stop(now + t.start + t.dur + 0.03);
+  });
+}
+
+function playMatchEndAlarm() {
+  stopMatchEndAlarm();
+  if (navigator.vibrate) {
+    try {
+      navigator.vibrate([350, 120, 350, 120, 700]);
+    } catch (_) {}
+  }
+  const ctx = getMessageAudioCtx();
+  if (!ctx) return;
+
+  const startBursts = () => {
+    let count = 0;
+    const triggerBurst = () => {
+      try {
+        playSingleMatchAlarmBurst(ctx);
+      } catch (_) {}
+      count += 1;
+      if (count >= 6) {
+        if (_matchAlarmTimer) {
+          clearInterval(_matchAlarmTimer);
+          _matchAlarmTimer = null;
+        }
+      }
+    };
+    triggerBurst();
+    _matchAlarmTimer = setInterval(triggerBurst, 950);
+  };
+
+  if (ctx.state === 'suspended') {
+    _pendingMatchAlarmOnUnlock = true;
+    ctx.resume()
+      .then(() => {
+        if (_pendingMatchAlarmOnUnlock) {
+          _pendingMatchAlarmOnUnlock = false;
+          startBursts();
+        }
+      })
+      .catch(() => {});
+  } else {
+    startBursts();
+  }
 }
 
 function playSingleRingBurst(ctx) {
@@ -317,10 +426,18 @@ function setupAudioUnlockListeners() {
           if (_pendingRingOnUnlock) {
             playMessageRingtone();
           }
+          if (_pendingMatchAlarmOnUnlock) {
+            playMatchEndAlarm();
+          }
         })
         .catch(() => {});
-    } else if (_pendingRingOnUnlock) {
-      playMessageRingtone();
+    } else {
+      if (_pendingRingOnUnlock) {
+        playMessageRingtone();
+      }
+      if (_pendingMatchAlarmOnUnlock) {
+        playMatchEndAlarm();
+      }
     }
   };
   ['pointerdown', 'touchstart', 'click', 'keydown'].forEach((evt) => {
@@ -670,6 +787,116 @@ function refreshMatchClockElements() {
       }
     }
   });
+
+  const modalCard = document.querySelector('[data-match-modal-id]');
+  if (modalCard) {
+    const mm = byId.get(modalCard.dataset.matchModalId);
+    const toggleBtn = document.getElementById('btnToggleMatchTimer');
+    if (mm && toggleBtn) {
+      const running = isMatchClockRunning(mm);
+      const reached = isMatchTargetReached(mm);
+      const sec = getMatchElapsedSeconds(mm);
+      toggleBtn.textContent = running
+        ? '⏸️ Jeda Waktu'
+        : reached
+          ? '🔄 Mulai Ulang (00:00)'
+          : sec !== null && sec > 0
+            ? '▶ Lanjut Waktu'
+            : '▶ Mulai Waktu';
+    }
+  }
+
+  checkMatchEndAlarms(matches);
+}
+
+function triggerMatchEndAlarm(m, dur) {
+  playMatchEndAlarm();
+  document.querySelectorAll('.match-alarm-banner').forEach((el) => el.remove());
+
+  const homeName = m.home_team?.name || 'Tim Tuan Rumah';
+  const awayName = m.away_team?.name || 'Tim Tamu';
+  const durLabel = formatMatchClock(dur);
+  const editable = isEditable() && m.home_team_id && m.away_team_id;
+
+  const banner = document.createElement('div');
+  banner.className = 'match-alarm-banner';
+  banner.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <strong style="color:var(--danger); font-size:0.95rem;">⏰ WAKTU SELESAI (${esc(durLabel)})</strong>
+      <button class="btn btn-sm" type="button" data-close-alarm style="padding:2px 8px;">✕</button>
+    </div>
+    <div style="font-size:0.86rem; line-height:1.45;">
+      <strong>${esc(homeName)} vs ${esc(awayName)}</strong> telah mencapai menit ke-${Math.floor(dur / 60)}.
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:2px;">
+      ${editable ? `<button class="btn btn-primary btn-sm" type="button" data-finish-match-alarm style="flex:1;">✅ Selesaikan Pertandingan</button>` : ''}
+      <button class="btn btn-sm" type="button" data-close-alarm>🔇 Matikan Alarm</button>
+    </div>
+  `;
+  document.body.appendChild(banner);
+
+  banner.querySelectorAll('[data-close-alarm]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      stopMatchEndAlarm();
+      banner.remove();
+    });
+  });
+
+  banner.querySelector('[data-finish-match-alarm]')?.addEventListener('click', async () => {
+    stopMatchEndAlarm();
+    try {
+      state.bundle = await api(`/api/matches/${m.id}`, {
+        method: 'PATCH',
+        body: { status: 'finished' },
+      });
+      banner.remove();
+      showToast('Pertandingan ditandai selesai!');
+      render();
+      if (document.querySelector(`[data-match-modal-id="${m.id}"]`)) {
+        openMatchModal(m.id, 'score');
+      }
+    } catch (err) {
+      banner.remove();
+      showToast(err.message);
+      openMatchModal(m.id, 'score');
+    }
+  });
+
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    try {
+      new Notification(`⏰ Waktu Selesai (${durLabel})`, {
+        body: `${homeName} vs ${awayName} telah mencapai akhir waktu pertandingan.`,
+        icon: '/apple-touch-icon.png',
+      });
+    } catch (_) {}
+  }
+}
+
+function checkMatchEndAlarms(matches) {
+  if (!Array.isArray(matches)) return;
+  const nowEpochSec = Date.now() / 1000;
+  for (const m of matches) {
+    const dur = getMatchDurationSeconds(m);
+    const sec = getMatchElapsedSeconds(m);
+    if (dur === null || sec === null) continue;
+    const runKey = `${m.id}:${m.timer_started_at || 'manual'}:${dur}`;
+    if (m.status === 'live' && m.timer_running && sec < dur) {
+      _observedRunningTimers.add(runKey);
+      continue;
+    }
+    if (m.status !== 'live' || sec < dur) continue;
+    if (hasFiredMatchAlarm(runKey)) continue;
+    const endEpochSec = m.timer_started_at ? Number(m.timer_started_at) + dur : null;
+    const justFinishedRecently =
+      endEpochSec !== null &&
+      Number.isFinite(endEpochSec) &&
+      nowEpochSec >= endEpochSec &&
+      nowEpochSec - endEpochSec <= 20;
+    if (_observedRunningTimers.has(runKey) || justFinishedRecently) {
+      markFiredMatchAlarm(runKey);
+      triggerMatchEndAlarm(m, dur);
+    }
+  }
 }
 
 let _matchClockInterval = null;
@@ -816,6 +1043,7 @@ async function syncCurrentTournamentBundle() {
         refreshMatchClockElements();
       }
     }
+    checkMatchEndAlarms(state.bundle?.matches);
   } catch (_) {
   } finally {
     _tournamentSyncInFlight = false;

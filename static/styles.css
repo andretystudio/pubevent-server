@@ -1587,3 +1587,20 @@ table.standings tr.qualify td:first-child {
   flex-direction: column;
   gap: 4px;
 }
+
+.match-alarm-banner {
+  position: fixed;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(480px, calc(100vw - 24px));
+  z-index: 130;
+  background: var(--surface);
+  border: 2px solid var(--danger);
+  border-radius: var(--radius);
+  box-shadow: 0 16px 40px rgba(220, 38, 38, 0.28);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
