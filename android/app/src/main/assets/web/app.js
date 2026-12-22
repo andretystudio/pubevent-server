@@ -1934,8 +1934,8 @@ function renderMatchCard(m) {
   const allEvents = m.events || [];
   const homeTeamLabel = m.home_team?.name || m.home_team?.short_name || 'Tuan Rumah';
   const awayTeamLabel = m.away_team?.name || m.away_team?.short_name || 'Tamu';
-  const homeEvents = allEvents.filter((ev) => ev.team_id === m.home_team_id).slice(0, 6);
-  const awayEvents = allEvents.filter((ev) => ev.team_id !== m.home_team_id).slice(0, 6);
+  const homeEvents = allEvents.filter((ev) => ev.team_id === m.home_team_id);
+  const awayEvents = allEvents.filter((ev) => ev.team_id !== m.home_team_id);
   const formatMiniEv = (ev) => {
     const meta = EVENT_LABELS[ev.event_type] || { icon: '•' };
     return `<span class="match-event-item">${meta.icon} ${esc(ev.display_player_name || ev.player_name)}${ev.minute ? ` (${ev.minute}')` : ''}</span>`;
@@ -3841,42 +3841,122 @@ function exportStandingsPng(groupName) {
 }
 
 function exportMatchPng(m) {
+  const match = (state.bundle?.matches || []).find((item) => item.id === m.id) || m;
   const t = state.bundle.tournament;
+  const allEvents = match.events || [];
+  const homeEvents = allEvents.filter((ev) => ev.team_id === match.home_team_id);
+  const awayEvents = allEvents.filter((ev) => ev.team_id !== match.home_team_id);
+  const maxEventRows = Math.max(homeEvents.length, awayEvents.length);
+  const eventsSectionHeight = maxEventRows > 0 ? 105 + maxEventRows * 28 : 0;
+
   const canvas = document.createElement('canvas');
   canvas.width = 900;
-  canvas.height = 460;
+  canvas.height = Math.max(460, 345 + eventsSectionHeight + 60);
   const ctx = canvas.getContext('2d');
 
-  const grad = ctx.createLinearGradient(0, 0, 900, 460);
+  const grad = ctx.createLinearGradient(0, 0, 900, canvas.height);
   grad.addColorStop(0, '#0f172a');
   grad.addColorStop(1, '#065f46');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 900, 460);
+  ctx.fillRect(0, 0, 900, canvas.height);
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#34d399';
   ctx.font = 'bold 22px sans-serif';
-  ctx.fillText(`${t.name.toUpperCase()} · ${m.round_label || ''}`, 450, 70);
+  ctx.fillText(`${t.name.toUpperCase()} · ${match.round_label || ''}`, 450, 62, 820);
 
   ctx.fillStyle = '#cbd5e1';
   ctx.font = '18px sans-serif';
-  ctx.fillText(`${m.match_date || 'Segera'} ${m.match_time || ''} ${m.venue ? `· ${m.venue}` : ''}`, 450, 108);
+  ctx.fillText(
+    `${match.match_date || 'Segera'} ${match.match_time || ''} ${match.venue ? `· ${match.venue}` : ''}`,
+    450,
+    98,
+    820
+  );
+
+  const secElapsed = getMatchElapsedSeconds(match);
+  const durSec = getMatchDurationSeconds(match);
+  const statusTxt = String(STATUS_LABELS[match.status] || match.status || '').toUpperCase();
+  const timeTxt =
+    secElapsed !== null
+      ? ` · ⏱️ ${formatMatchClock(secElapsed)}${durSec !== null ? ` / ${formatMatchClock(durSec)}` : ''}`
+      : '';
+  ctx.fillStyle = '#a7f3d0';
+  ctx.font = 'bold 15px sans-serif';
+  ctx.fillText(`${statusTxt}${timeTxt}`, 450, 132, 820);
+
+  const homeName = match.home_team ? match.home_team.name : 'TBD';
+  const awayName = match.away_team ? match.away_team.name : 'TBD';
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 34px sans-serif';
-  ctx.fillText(m.home_team ? m.home_team.name : 'TBD', 220, 240);
-  ctx.fillText(m.away_team ? m.away_team.name : 'TBD', 680, 240);
+  ctx.font = 'bold 32px sans-serif';
+  ctx.fillText(homeName, 205, 222, 290);
+  ctx.fillText(awayName, 695, 222, 290);
 
   ctx.fillStyle = '#10b981';
-  ctx.font = 'bold 74px sans-serif';
-  const score = m.status === 'scheduled' ? 'VS' : `${m.home_score ?? 0} : ${m.away_score ?? 0}`;
-  ctx.fillText(score, 450, 255);
+  ctx.font = 'bold 72px sans-serif';
+  const score = match.status === 'scheduled' ? 'VS' : `${match.home_score ?? 0} : ${match.away_score ?? 0}`;
+  ctx.fillText(score, 450, 236);
 
+  if (match.home_penalty !== null && match.home_penalty !== undefined && match.away_penalty !== null && match.away_penalty !== undefined) {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText(`Adu Penalti (${match.home_penalty} - ${match.away_penalty})`, 450, 270);
+  }
+
+  if (maxEventRows > 0) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(60, 298);
+    ctx.lineTo(840, 298);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(450, 344);
+    ctx.lineTo(450, 386 + maxEventRows * 28);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText('CATATAN KEJADIAN (GOL, ASSIST, KARTU)', 450, 326);
+
+    ctx.fillStyle = '#34d399';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(homeName, 428, 356, 368);
+    ctx.textAlign = 'left';
+    ctx.fillText(awayName, 472, 356, 368);
+
+    const formatPngEvent = (ev) => {
+      const meta = EVENT_LABELS[ev.event_type] || { icon: '•', label: ev.event_type };
+      const pName = ev.display_player_name || ev.player_name || 'Pemain';
+      return `${meta.icon} ${pName} — ${meta.label}${ev.minute ? ` (${ev.minute}')` : ''}`;
+    };
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '16px sans-serif';
+    const yStart = 386;
+    ctx.textAlign = 'right';
+    homeEvents.forEach((ev, idx) => {
+      ctx.fillText(formatPngEvent(ev), 428, yStart + idx * 28, 368);
+    });
+    ctx.textAlign = 'left';
+    awayEvents.forEach((ev, idx) => {
+      ctx.fillText(formatPngEvent(ev), 472, yStart + idx * 28, 368);
+    });
+  }
+
+  ctx.textAlign = 'center';
   ctx.fillStyle = '#94a3b8';
-  ctx.font = 'bold 18px sans-serif';
-  ctx.fillText('Dibuat dengan PubEvent', 450, 405);
+  ctx.font = 'bold 17px sans-serif';
+  ctx.fillText('Dibuat dengan PubEvent', 450, canvas.height - 26);
 
-  savePngSafe(`hasil-${m.id}.png`, canvas.toDataURL('image/png'));
+  savePngSafe(`hasil-${match.id}.png`, canvas.toDataURL('image/png'));
   showToast('Kartu hasil pertandingan PNG diunduh!');
 }
 
