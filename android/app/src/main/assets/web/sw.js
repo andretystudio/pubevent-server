@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pubevent-shell-v69';
+const CACHE_NAME = 'pubevent-shell-v70';
 const SHELL_ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon.svg', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {

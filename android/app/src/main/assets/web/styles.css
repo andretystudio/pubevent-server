@@ -727,6 +727,71 @@ button, input, select, textarea {
   color: var(--text-muted);
 }
 
+.match-events-split {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.match-events-side {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.match-events-side.home {
+  align-items: flex-end;
+  text-align: right;
+  padding-right: 6px;
+  border-right: 1px dashed var(--border);
+}
+
+.match-events-side.away {
+  align-items: flex-start;
+  text-align: left;
+  padding-left: 2px;
+}
+
+.match-events-team {
+  font-size: 0.69rem;
+  font-weight: 800;
+  color: var(--text);
+  margin-bottom: 1px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.match-event-item {
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.match-event-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--border);
+  font-size: 0.8rem;
+  width: 100%;
+}
+
+.match-event-row.home {
+  justify-content: flex-end;
+}
+
+.match-event-row.away {
+  justify-content: space-between;
+}
+
 /* Standings Table */
 .table-wrap {
   width: 100%;

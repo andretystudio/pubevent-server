@@ -954,7 +954,7 @@ function matchSyncSignature(m) {
     m.venue,
     m.match_date,
     m.match_time,
-    (m.events || []).length,
+    (m.events || []).map((e) => e.id).join(','),
     m.timer_running,
     m.elapsed_seconds,
     m.duration_seconds,
@@ -1931,13 +1931,26 @@ function renderMatchCard(m) {
       ? `<div style="font-size:0.68rem; color:var(--text-muted); margin-top:2px;">Pen (${m.home_penalty}-${m.away_penalty})</div>`
       : '';
 
-  const eventsSummary = (m.events || [])
-    .slice(0, 6)
-    .map((ev) => {
-      const meta = EVENT_LABELS[ev.event_type] || { icon: '•' };
-      return `<span>${meta.icon} ${esc(ev.display_player_name || ev.player_name)}${ev.minute ? ` (${ev.minute}')` : ''}</span>`;
-    })
-    .join('');
+  const allEvents = m.events || [];
+  const homeTeamLabel = m.home_team?.name || m.home_team?.short_name || 'Tuan Rumah';
+  const awayTeamLabel = m.away_team?.name || m.away_team?.short_name || 'Tamu';
+  const homeEvents = allEvents.filter((ev) => ev.team_id === m.home_team_id).slice(0, 6);
+  const awayEvents = allEvents.filter((ev) => ev.team_id !== m.home_team_id).slice(0, 6);
+  const formatMiniEv = (ev) => {
+    const meta = EVENT_LABELS[ev.event_type] || { icon: '•' };
+    return `<span class="match-event-item">${meta.icon} ${esc(ev.display_player_name || ev.player_name)}${ev.minute ? ` (${ev.minute}')` : ''}</span>`;
+  };
+  const eventsSummaryHtml =
+    allEvents.length > 0
+      ? `<div class="match-events-split">
+          <div class="match-events-side home">
+            ${homeEvents.length > 0 ? `<div class="match-events-team">${esc(homeTeamLabel)}</div>${homeEvents.map(formatMiniEv).join('')}` : ''}
+          </div>
+          <div class="match-events-side away">
+            ${awayEvents.length > 0 ? `<div class="match-events-team">${esc(awayTeamLabel)}</div>${awayEvents.map(formatMiniEv).join('')}` : ''}
+          </div>
+        </div>`
+      : '';
 
   const secElapsed = getMatchElapsedSeconds(m);
   const timerHtml =
@@ -1977,7 +1990,7 @@ function renderMatchCard(m) {
         </div>
       </div>
       ${timerHtml}
-      ${eventsSummary ? `<div class="match-events-mini">${eventsSummary}</div>` : ''}
+      ${eventsSummaryHtml}
     </div>
   `;
 }
@@ -3248,18 +3261,39 @@ function openMatchModal(matchId, activeModalTab = 'score') {
   const inputSecs = secElapsed !== null ? secElapsed % 60 : 0;
   const elapsedMins = secElapsed !== null ? Math.floor(secElapsed / 60) : null;
 
-  const eventsHtml = (m.events || [])
-    .map((ev) => {
-      const meta = EVENT_LABELS[ev.event_type] || { icon: '•', label: ev.event_type };
-      const tName = ev.team_id === m.home_team_id ? (homeTeam?.short_name || 'HOME') : (awayTeam?.short_name || 'AWAY');
-      return `
-        <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px dashed var(--border); font-size:0.84rem;">
-          <span>${meta.icon} <strong>${esc(ev.display_player_name || ev.player_name)}</strong> (${esc(tName)}) — ${meta.label}${ev.minute ? ` ${ev.minute}'` : ''}</span>
-          ${editable ? `<button class="btn btn-ghost btn-sm" data-del-event="${ev.id}" type="button">✕</button>` : ''}
-        </div>
-      `;
-    })
-    .join('');
+  const homeFullName = homeTeam?.name || homeTeam?.short_name || 'Tuan Rumah';
+  const awayFullName = awayTeam?.name || awayTeam?.short_name || 'Tamu';
+  const homeEvList = (m.events || []).filter((ev) => ev.team_id === m.home_team_id);
+  const awayEvList = (m.events || []).filter((ev) => ev.team_id !== m.home_team_id);
+  const renderModalSideEvents = (evList, teamLabel, sideClass) => {
+    const rows =
+      evList.length > 0
+        ? evList
+            .map((ev) => {
+              const meta = EVENT_LABELS[ev.event_type] || { icon: '•', label: ev.event_type };
+              return `
+                <div class="match-event-row ${sideClass}">
+                  <span>${meta.icon} <strong>${esc(ev.display_player_name || ev.player_name)}</strong> (${esc(teamLabel)}) — ${meta.label}${ev.minute ? ` ${ev.minute}'` : ''}</span>
+                  ${editable ? `<button class="btn btn-ghost btn-sm" data-del-event="${ev.id}" type="button" style="padding:2px 6px;">✕</button>` : ''}
+                </div>
+              `;
+            })
+            .join('')
+        : `<div style="font-size:0.78rem; color:var(--text-muted); padding:4px 0;">Belum ada kejadian</div>`;
+    return `
+      <div class="match-events-side ${sideClass}">
+        <div class="match-events-team">${esc(teamLabel)}</div>
+        ${rows}
+      </div>
+    `;
+  };
+  const eventsHtml =
+    (m.events || []).length > 0
+      ? `<div class="match-events-split" style="margin-top:0; padding-top:6px; border-top:none;">
+          ${renderModalSideEvents(homeEvList, homeFullName, 'home')}
+          ${renderModalSideEvents(awayEvList, awayFullName, 'away')}
+        </div>`
+      : '';
 
   const playerOptionsForTeam = (team) => {
     if (!team || !team.players || team.players.length === 0) return '';
