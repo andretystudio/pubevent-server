@@ -87,6 +87,8 @@ class _FakeDictCursor:
                 tbl = "teams"
             elif "TABLE_NAME = 'MATCHES'" in upper:
                 tbl = "matches"
+            elif "TABLE_NAME = 'TOURNAMENTS'" in upper:
+                tbl = "tournaments"
             else:
                 tbl = "events"
             self._cur.execute(f"SELECT name AS COLUMN_NAME FROM pragma_table_info('{tbl}')")

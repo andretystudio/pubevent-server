@@ -2922,7 +2922,10 @@ async function openEventDetailModal(eventId) {
           : `<form id="unlockEventForm" style="display:flex; gap:6px; margin-top:6px;">
               <input class="input" type="password" name="pin" placeholder="PIN Rahasia penyelenggara untuk edit/hapus" required />
               <button class="btn btn-sm btn-primary" type="submit">🔓 Buka</button>
-            </form>`
+            </form>
+            <div style="margin-top:8px; font-size:0.76rem; color:var(--text-muted); text-align:center;">
+              Lupa PIN rahasia? <button class="btn btn-ghost btn-sm" id="btnOpenEventOwnerRecovery" type="button" style="padding:2px 6px; font-size:0.76rem; text-decoration:underline;">Pembuat Aplikasi (Cek PIN)</button>
+            </div>`
       }
     </div>
   `);
@@ -2957,6 +2960,9 @@ async function openEventDetailModal(eventId) {
     } catch (err) {
       showToast(err.message);
     }
+  });
+  document.getElementById('btnOpenEventOwnerRecovery')?.addEventListener('click', () => {
+    openOwnerRecoveryModal('event', ev.id);
   });
 }
 
@@ -4047,6 +4053,8 @@ async function init() {
       } else if (action === 'events') {
         state.publicCodeLock = null;
         loadEventsView();
+      } else if (action === 'owner-pin') {
+        openOwnerRecoveryModal();
       } else if (action === 'share') {
         openShareAppModal();
       } else if (action === 'support') {
@@ -4381,8 +4389,17 @@ function openUnlockPinModal() {
         </div>
         <button class="btn btn-primary" style="width:100%" type="submit">Buka Akses Pembuat</button>
       </form>
+      <div style="margin-top:12px; padding-top:10px; border-top:1px dashed var(--border); font-size:0.8rem; color:var(--text-muted); text-align:center;">
+        Lupa PIN Rahasia Admin? Pembuat aplikasi dapat melihat atau mereset PIN.
+        <div style="margin-top:6px;">
+          <button class="btn btn-sm" id="btnOpenTourOwnerRecovery" type="button">🛠️ Pembuat Aplikasi (Cek / Reset PIN)</button>
+        </div>
+      </div>
     </div>
   `);
+  document.getElementById('btnOpenTourOwnerRecovery')?.addEventListener('click', () => {
+    openOwnerRecoveryModal('tournament', t.id);
+  });
   document.getElementById('unlockPinForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const pin = e.target.pin.value.trim();
@@ -4440,6 +4457,176 @@ function openClaimPinModal() {
     } catch (err) {
       showToast(err.message);
     }
+  });
+}
+
+function getStoredOwnerKey() {
+  try {
+    return sessionStorage.getItem('pubevent_owner_key') || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function setStoredOwnerKey(val) {
+  try {
+    if (val) sessionStorage.setItem('pubevent_owner_key', val);
+    else sessionStorage.removeItem('pubevent_owner_key');
+  } catch (_) {}
+}
+
+async function openOwnerRecoveryModal(focusKind = '', focusId = 0) {
+  const savedKey = getStoredOwnerKey();
+  if (!savedKey) {
+    showModal(`
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3 class="modal-title">🛠️ Pembuat Aplikasi — Cek PIN Admin</h3>
+          <button class="btn btn-sm" data-close-modal type="button">✕</button>
+        </div>
+        <p style="font-size:0.86rem; color:var(--text-muted); margin-top:0;">
+          Khusus Pembuat Aplikasi untuk melihat atau mereset PIN rahasia turnamen/event saat pembuat turnamen lupa PIN-nya.
+        </p>
+        <form id="ownerKeyForm">
+          <div class="field">
+            <label>Masukkan Kunci / PIN Pembuat Aplikasi</label>
+            <input class="input" type="password" name="master_key" placeholder="Kunci Pembuat Aplikasi..." required autofocus />
+          </div>
+          <button class="btn btn-primary" style="width:100%" type="submit">🔓 Buka Daftar PIN Admin</button>
+        </form>
+      </div>
+    `);
+    document.getElementById('ownerKeyForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const key = e.target.master_key.value.trim();
+      try {
+        await api('/api/owner/recovery', { method: 'POST', body: { master_key: key } });
+        setStoredOwnerKey(key);
+        openOwnerRecoveryModal(focusKind, focusId);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    return;
+  }
+
+  let data;
+  try {
+    data = await api('/api/owner/recovery', { method: 'POST', body: { master_key: savedKey } });
+  } catch (err) {
+    setStoredOwnerKey('');
+    showToast(err.message);
+    openOwnerRecoveryModal(focusKind, focusId);
+    return;
+  }
+
+  const tournaments = data.tournaments || [];
+  const events = data.events || [];
+
+  const renderItemCard = (item, kind) => {
+    const isFocused = focusKind === kind && Number(focusId) === Number(item.id);
+    const hasRec = Boolean(item.recovered_pin);
+    const pinBadge = hasRec
+      ? `<span class="badge badge-green" style="font-size:0.84rem; padding:4px 10px;">🔑 PIN: <strong>${esc(item.recovered_pin)}</strong></span>`
+      : item.has_pin
+        ? `<span class="badge" style="font-size:0.76rem;">PIN lama (belum tersimpan)</span>`
+        : `<span class="badge" style="font-size:0.76rem;">Belum ada PIN</span>`;
+    const metaLine =
+      kind === 'tournament'
+        ? `Kode: ${item.share_code || '-'} · ${item.sport || ''}${item.organizer ? ` · ${item.organizer}` : ''}`
+        : `${item.sport || ''}${item.event_date ? ` · ${item.event_date}` : ''}${item.organizer ? ` · ${item.organizer}` : ''}`;
+
+    return `
+      <div class="card" data-owner-item-text="${esc((item.name + ' ' + metaLine).toLowerCase())}" style="padding:10px 12px; margin-bottom:8px; ${isFocused ? 'border:2px solid var(--primary);' : ''}">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+          <div style="min-width:0; flex:1;">
+            <div style="font-weight:800; font-size:0.9rem;">${kind === 'tournament' ? '🏆' : '🔥'} ${esc(item.name)}</div>
+            <div style="font-size:0.76rem; color:var(--text-muted); margin-top:2px;">${esc(metaLine)}</div>
+          </div>
+          ${pinBadge}
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+          ${hasRec ? `<button class="btn btn-sm" type="button" data-copy-recovered-pin="${esc(item.recovered_pin)}">📋 Salin PIN</button>` : ''}
+          <button class="btn btn-primary btn-sm" type="button" data-reset-owner-pin data-kind="${kind}" data-id="${item.id}" data-name="${esc(item.name)}">🔑 Reset PIN Baru</button>
+        </div>
+      </div>
+    `;
+  };
+
+  const orderedTours = [...tournaments].sort((a, b) =>
+    focusKind === 'tournament' && a.id === focusId ? -1 : focusKind === 'tournament' && b.id === focusId ? 1 : 0
+  );
+  const orderedEvents = [...events].sort((a, b) =>
+    focusKind === 'event' && a.id === focusId ? -1 : focusKind === 'event' && b.id === focusId ? 1 : 0
+  );
+
+  showModal(`
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">🛠️ Panel PIN Pembuat Aplikasi</h3>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-sm" id="btnLogoutOwnerMode" type="button">🔒 Kunci</button>
+          <button class="btn btn-sm" data-close-modal type="button">✕</button>
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:10px;">
+        <input class="input" id="ownerPinSearch" placeholder="Cari nama turnamen, kode, penyelenggara, atau event..." />
+      </div>
+      <div style="max-height:58dvh; overflow-y:auto; padding-right:2px;" id="ownerRecoveryList">
+        <div style="font-size:0.78rem; font-weight:800; color:var(--text-muted); margin-bottom:6px;">TURNAMEN (${orderedTours.length})</div>
+        ${orderedTours.length ? orderedTours.map((item) => renderItemCard(item, 'tournament')).join('') : '<div style="font-size:0.82rem; color:var(--text-muted); margin-bottom:10px;">Belum ada turnamen.</div>'}
+        <div style="font-size:0.78rem; font-weight:800; color:var(--text-muted); margin:10px 0 6px;">EVENT (${orderedEvents.length})</div>
+        ${orderedEvents.length ? orderedEvents.map((item) => renderItemCard(item, 'event')).join('') : '<div style="font-size:0.82rem; color:var(--text-muted);">Belum ada event.</div>'}
+      </div>
+    </div>
+  `);
+
+  document.getElementById('btnLogoutOwnerMode')?.addEventListener('click', () => {
+    setStoredOwnerKey('');
+    closeModal();
+    showToast('Mode Pembuat Aplikasi dikunci');
+  });
+
+  document.getElementById('ownerPinSearch')?.addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    document.querySelectorAll('#ownerRecoveryList [data-owner-item-text]').forEach((card) => {
+      const match = !q || card.dataset.ownerItemText.includes(q);
+      card.style.display = match ? '' : 'none';
+    });
+  });
+
+  document.querySelectorAll('[data-copy-recovered-pin]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      copyTextSafe(btn.dataset.copyRecoveredPin);
+      showToast(`PIN disalin: ${btn.dataset.copyRecoveredPin}`);
+    });
+  });
+
+  document.querySelectorAll('[data-reset-owner-pin]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const newPin = prompt(`Masukkan PIN baru untuk "${btn.dataset.name}" (minimal 4 karakter):`);
+      if (!newPin) return;
+      const cleanPin = newPin.trim();
+      if (cleanPin.length < 4) {
+        showToast('PIN baru minimal 4 karakter');
+        return;
+      }
+      try {
+        await api('/api/owner/reset-pin', {
+          method: 'POST',
+          body: {
+            master_key: savedKey,
+            kind: btn.dataset.kind,
+            id: Number(btn.dataset.id),
+            new_pin: cleanPin,
+          },
+        });
+        showToast(`PIN baru disimpan: ${cleanPin}`);
+        openOwnerRecoveryModal(btn.dataset.kind, Number(btn.dataset.id));
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
   });
 }
 

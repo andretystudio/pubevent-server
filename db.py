@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS tournaments (
     registration_open INTEGER NOT NULL DEFAULT 1,
     share_code TEXT NOT NULL UNIQUE,
     admin_pin_hash TEXT NOT NULL DEFAULT '',
+    admin_pin_recovery TEXT NOT NULL DEFAULT '',
     admin_token TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -188,6 +189,7 @@ CREATE TABLE IF NOT EXISTS events (
     total_teams INTEGER,
     team_slots INTEGER,
     admin_pin_hash TEXT NOT NULL DEFAULT '',
+    admin_pin_recovery TEXT NOT NULL DEFAULT '',
     admin_token TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -224,6 +226,7 @@ MYSQL_TABLE_STATEMENTS: list[str] = [
         registration_open INT NOT NULL DEFAULT 1,
         share_code VARCHAR(32) NOT NULL,
         admin_pin_hash VARCHAR(128) NOT NULL DEFAULT '',
+        admin_pin_recovery VARCHAR(255) NOT NULL DEFAULT '',
         admin_token VARCHAR(128) NOT NULL DEFAULT '',
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         UNIQUE KEY uq_tournaments_share_code (share_code)
@@ -377,6 +380,7 @@ MYSQL_TABLE_STATEMENTS: list[str] = [
         total_teams INT NULL,
         team_slots INT NULL,
         admin_pin_hash VARCHAR(128) NOT NULL DEFAULT '',
+        admin_pin_recovery VARCHAR(255) NOT NULL DEFAULT '',
         admin_token VARCHAR(128) NOT NULL DEFAULT '',
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
@@ -656,6 +660,15 @@ def _init_mysql_db(db_path: str | None = None) -> None:
         for stmt in MYSQL_TABLE_STATEMENTS:
             conn.execute(stmt)
         # Safe migrations for pre-existing MySQL schemas
+        t_cols = {
+            row.get("COLUMN_NAME") or row.get("column_name")
+            for row in conn.execute(
+                "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'tournaments'",
+                (cfg["database"],),
+            ).fetchall()
+        }
+        if "admin_pin_recovery" not in t_cols:
+            conn.execute("ALTER TABLE tournaments ADD COLUMN admin_pin_recovery VARCHAR(255) NOT NULL DEFAULT ''")
         ev_cols = {
             row.get("COLUMN_NAME") or row.get("column_name")
             for row in conn.execute(
@@ -669,6 +682,8 @@ def _init_mysql_db(db_path: str | None = None) -> None:
             conn.execute("ALTER TABLE events ADD COLUMN total_teams INT NULL")
         if "team_slots" not in ev_cols:
             conn.execute("ALTER TABLE events ADD COLUMN team_slots INT NULL")
+        if "admin_pin_recovery" not in ev_cols:
+            conn.execute("ALTER TABLE events ADD COLUMN admin_pin_recovery VARCHAR(255) NOT NULL DEFAULT ''")
         tm_cols = {
             row.get("COLUMN_NAME") or row.get("column_name")
             for row in conn.execute(
@@ -712,6 +727,8 @@ def init_db(db_path: str | None = None) -> None:
             conn.execute("ALTER TABLE tournaments ADD COLUMN registration_open INTEGER NOT NULL DEFAULT 1")
         if "admin_pin_hash" not in cols:
             conn.execute("ALTER TABLE tournaments ADD COLUMN admin_pin_hash TEXT NOT NULL DEFAULT ''")
+        if "admin_pin_recovery" not in cols:
+            conn.execute("ALTER TABLE tournaments ADD COLUMN admin_pin_recovery TEXT NOT NULL DEFAULT ''")
         if "admin_token" not in cols:
             conn.execute("ALTER TABLE tournaments ADD COLUMN admin_token TEXT NOT NULL DEFAULT ''")
         ev_cols = {row["name"] for row in conn.execute("PRAGMA table_info(events)").fetchall()}
@@ -721,6 +738,8 @@ def init_db(db_path: str | None = None) -> None:
             conn.execute("ALTER TABLE events ADD COLUMN total_teams INTEGER")
         if "team_slots" not in ev_cols:
             conn.execute("ALTER TABLE events ADD COLUMN team_slots INTEGER")
+        if "admin_pin_recovery" not in ev_cols:
+            conn.execute("ALTER TABLE events ADD COLUMN admin_pin_recovery TEXT NOT NULL DEFAULT ''")
         tm_cols = {row["name"] for row in conn.execute("PRAGMA table_info(teams)").fetchall()}
         if "logo_url" not in tm_cols:
             conn.execute("ALTER TABLE teams ADD COLUMN logo_url TEXT NOT NULL DEFAULT ''")
@@ -744,6 +763,7 @@ def row_to_dict(row: Any) -> dict | None:
     if "admin_pin_hash" in d:
         d["has_pin"] = bool(d.pop("admin_pin_hash"))
     d.pop("admin_token", None)
+    d.pop("admin_pin_recovery", None)
     if "tiebreakers_json" in d:
         try:
             d["tiebreakers"] = json.loads(d["tiebreakers_json"] or "[]")

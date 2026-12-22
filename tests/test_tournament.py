@@ -774,6 +774,77 @@ class ApiIntegrationTests(unittest.TestCase):
             self.assertEqual(st, 200)
             assert_matches_match_groups(regen)
 
+    def test_owner_pin_recovery_and_reset(self) -> None:
+        from urllib.error import HTTPError
+
+        prev_master = os.environ.get("PUBEVENT_MASTER_KEY")
+        os.environ["PUBEVENT_MASTER_KEY"] = "owner-secret-7788"
+        try:
+            st_t, created_t = self._req(
+                "POST",
+                "/api/tournaments",
+                {
+                    "name": "Turnamen Lupa PIN",
+                    "sport": "Futsal",
+                    "format": "league",
+                    "admin_pin": "5544",
+                    "teams": ["Tim A", "Tim B"],
+                },
+            )
+            self.assertEqual(st_t, 201)
+            tid = created_t["tournament"]["id"]
+            self.assertNotIn("admin_pin_recovery", created_t["tournament"])
+            self.assertNotIn("recovered_pin", created_t["tournament"])
+
+            st_e, created_e = self._req(
+                "POST",
+                "/api/community-events",
+                {
+                    "name": "Event Lupa PIN",
+                    "sport": "Futsal",
+                    "admin_pin": "7788",
+                },
+            )
+            self.assertEqual(st_e, 201)
+            eid = created_e["event"]["id"]
+            self.assertNotIn("admin_pin_recovery", created_e["event"])
+
+            # Wrong master key must fail with 403
+            with self.assertRaises(HTTPError) as bad_ctx:
+                self._req("POST", "/api/owner/recovery", {"master_key": "wrong-key"})
+            self.assertEqual(bad_ctx.exception.code, 403)
+
+            # Correct master key recovers exact creator PINs
+            ok_status, rec = self._req("POST", "/api/owner/recovery", {"master_key": "owner-secret-7788"})
+            self.assertEqual(ok_status, 200)
+            t_item = next(x for x in rec["tournaments"] if x["id"] == tid)
+            e_item = next(x for x in rec["events"] if x["id"] == eid)
+            self.assertEqual(t_item["recovered_pin"], "5544")
+            self.assertEqual(e_item["recovered_pin"], "7788")
+
+            # Master key can also unlock tournament directly if needed
+            st_u, unlocked = self._req("POST", f"/api/tournaments/{tid}/unlock", {"pin": "owner-secret-7788"})
+            self.assertEqual(st_u, 200)
+            self.assertTrue(unlocked["is_admin"])
+
+            # Owner can reset PIN and recovered_pin updates accordingly
+            st_r, reset_res = self._req(
+                "POST",
+                "/api/owner/reset-pin",
+                {"master_key": "owner-secret-7788", "kind": "tournament", "id": tid, "new_pin": "9911"},
+            )
+            self.assertEqual(st_r, 200)
+            self.assertEqual(reset_res["item"]["recovered_pin"], "9911")
+
+            st_u2, unlocked2 = self._req("POST", f"/api/tournaments/{tid}/unlock", {"pin": "9911"})
+            self.assertEqual(st_u2, 200)
+            self.assertTrue(unlocked2["is_admin"])
+        finally:
+            if prev_master is None:
+                os.environ.pop("PUBEVENT_MASTER_KEY", None)
+            else:
+                os.environ["PUBEVENT_MASTER_KEY"] = prev_master
+
 
 if __name__ == "__main__":
     unittest.main()

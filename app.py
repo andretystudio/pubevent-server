@@ -117,6 +117,85 @@ def _hash_pin(pin: str) -> str:
     return hashlib.sha256(("pubevent-pin:" + pin.strip()).encode("utf-8")).hexdigest()
 
 
+def _get_master_key() -> str:
+    return (
+        os.environ.get("PUBEVENT_MASTER_KEY")
+        or os.environ.get("PUBEVENT_ADMIN_PIN")
+        or ""
+    ).strip()
+
+
+def _require_owner_key(req_key: str) -> str:
+    expected = _get_master_key()
+    if not expected:
+        raise ApiError(
+            "Kunci Pembuat Aplikasi (PUBEVENT_MASTER_KEY / PUBEVENT_ADMIN_PIN) belum diatur di server",
+            HTTPStatus.SERVICE_UNAVAILABLE,
+        )
+    if not req_key or not hmac.compare_digest(req_key, expected):
+        raise ApiError("Kunci Pembuat Aplikasi salah!", HTTPStatus.FORBIDDEN)
+    return expected
+
+
+def _pin_keystream(master_key: str, salt: bytes, length: int) -> bytes:
+    out = bytearray()
+    counter = 0
+    while len(out) < length:
+        block = hmac.new(
+            master_key.encode("utf-8"),
+            b"pubevent-pin-rec:" + salt + counter.to_bytes(2, "big"),
+            hashlib.sha256,
+        ).digest()
+        out.extend(block)
+        counter += 1
+    return bytes(out[:length])
+
+
+def _encrypt_pin_for_owner(pin: str) -> str:
+    clean = (pin or "").strip()
+    master_key = _get_master_key()
+    if not clean or not master_key:
+        return ""
+    raw = clean.encode("utf-8")
+    salt = os.urandom(8)
+    stream = _pin_keystream(master_key, salt, len(raw))
+    ct = bytes(a ^ b for a, b in zip(raw, stream))
+    tag = hmac.new(
+        master_key.encode("utf-8"),
+        b"pubevent-pin-mac:" + salt + ct,
+        hashlib.sha256,
+    ).hexdigest()[:16]
+    return f"v1:{salt.hex()}:{ct.hex()}:{tag}"
+
+
+def _decrypt_pin_for_owner(encoded: str | None, master_key: str) -> str:
+    val = (encoded or "").strip()
+    if not val or not master_key or not val.startswith("v1:"):
+        return ""
+    parts = val.split(":")
+    if len(parts) != 4:
+        return ""
+    _, salt_hex, ct_hex, tag_hex = parts
+    try:
+        salt = bytes.fromhex(salt_hex)
+        ct = bytes.fromhex(ct_hex)
+    except ValueError:
+        return ""
+    expected_tag = hmac.new(
+        master_key.encode("utf-8"),
+        b"pubevent-pin-mac:" + salt + ct,
+        hashlib.sha256,
+    ).hexdigest()[:16]
+    if not hmac.compare_digest(tag_hex, expected_tag):
+        return ""
+    stream = _pin_keystream(master_key, salt, len(ct))
+    raw = bytes(a ^ b for a, b in zip(ct, stream))
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+
+
 def _sanitize_logo_url(raw: Any) -> str:
     """Allow empty, HTTP(S) URLs, or safe raster base64 data URLs (PNG/JPEG/WebP/GIF)."""
     if not isinstance(raw, str):
@@ -202,16 +281,31 @@ def create_community_event(conn: DbConnection, payload: dict[str, Any]) -> dict[
     if len(admin_pin) < 4:
         raise ApiError("PIN rahasia minimal 4 karakter")
     admin_pin_hash = _hash_pin(admin_pin)
+    admin_pin_recovery = _encrypt_pin_for_owner(admin_pin)
     admin_token = secrets.token_urlsafe(24)
 
     cur = conn.execute(
         """
         INSERT INTO events (
             name, event_date, event_time, registration_fee, sport, location, organizer,
-            organizer_contact, total_teams, team_slots, admin_pin_hash, admin_token
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            organizer_contact, total_teams, team_slots, admin_pin_hash, admin_pin_recovery, admin_token
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (name, event_date, event_time, registration_fee, sport, location, organizer, organizer_contact, total_teams, team_slots, admin_pin_hash, admin_token),
+        (
+            name,
+            event_date,
+            event_time,
+            registration_fee,
+            sport,
+            location,
+            organizer,
+            organizer_contact,
+            total_teams,
+            team_slots,
+            admin_pin_hash,
+            admin_pin_recovery,
+            admin_token,
+        ),
     )
     row = conn.execute("SELECT * FROM events WHERE id = ?", (cur.lastrowid,)).fetchone()
     ev = row_to_dict(row)
@@ -431,6 +525,7 @@ def create_tournament_record(conn: DbConnection, payload: dict[str, Any]) -> dic
 
     admin_pin = (payload.get("admin_pin") or "").strip()
     admin_pin_hash = _hash_pin(admin_pin) if admin_pin else ""
+    admin_pin_recovery = _encrypt_pin_for_owner(admin_pin) if admin_pin else ""
     admin_token = secrets.token_urlsafe(24)
 
     cur = conn.execute(
@@ -439,8 +534,8 @@ def create_tournament_record(conn: DbConnection, payload: dict[str, Any]) -> dic
             name, sport, format, status, description, location, start_date, organizer,
             points_win, points_draw, points_loss, rounds_multiplier, num_groups,
             advance_per_group, third_place_match, tiebreakers_json, rules_text, share_code,
-            admin_pin_hash, admin_token
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            admin_pin_hash, admin_pin_recovery, admin_token
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             name,
@@ -462,6 +557,7 @@ def create_tournament_record(conn: DbConnection, payload: dict[str, Any]) -> dic
             (payload.get("rules_text") or "").strip(),
             share_code,
             admin_pin_hash,
+            admin_pin_recovery,
             admin_token,
         ),
     )
@@ -752,6 +848,59 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                     self._send_json({"events": list_community_events(conn)})
                     return
 
+                if method == "POST" and path == "/api/owner/recovery":
+                    payload = self._read_json()
+                    req_key = (self.headers.get("X-Owner-Key") or payload.get("master_key") or "").strip()
+                    master_key = _require_owner_key(req_key)
+                    t_rows = conn.execute(
+                        "SELECT id, name, sport, format, status, organizer, share_code, admin_pin_hash, admin_pin_recovery, created_at FROM tournaments ORDER BY id DESC"
+                    ).fetchall()
+                    e_rows = conn.execute(
+                        "SELECT id, name, sport, organizer, organizer_contact, event_date, admin_pin_hash, admin_pin_recovery, created_at FROM events ORDER BY id DESC"
+                    ).fetchall()
+                    tournaments_out = []
+                    for r in t_rows:
+                        rec_raw = dict(r).get("admin_pin_recovery")
+                        d = row_to_dict(r)
+                        assert d is not None
+                        d["recovered_pin"] = _decrypt_pin_for_owner(rec_raw, master_key)
+                        tournaments_out.append(d)
+                    events_out = []
+                    for r in e_rows:
+                        rec_raw = dict(r).get("admin_pin_recovery")
+                        d = row_to_dict(r)
+                        assert d is not None
+                        d["recovered_pin"] = _decrypt_pin_for_owner(rec_raw, master_key)
+                        events_out.append(d)
+                    self._send_json({"tournaments": tournaments_out, "events": events_out})
+                    return
+
+                if method == "POST" and path == "/api/owner/reset-pin":
+                    payload = self._read_json()
+                    req_key = (self.headers.get("X-Owner-Key") or payload.get("master_key") or "").strip()
+                    master_key = _require_owner_key(req_key)
+                    kind = (payload.get("kind") or "tournament").strip().lower()
+                    target_id = int(payload.get("id") or 0)
+                    new_pin = (payload.get("new_pin") or "").strip()
+                    if len(new_pin) < 4:
+                        raise ApiError("PIN baru minimal 4 karakter")
+                    if kind not in ("tournament", "event") or target_id <= 0:
+                        raise ApiError("Target reset PIN tidak valid")
+                    table = "tournaments" if kind == "tournament" else "events"
+                    existing = conn.execute(f"SELECT id, admin_token FROM {table} WHERE id = ?", (target_id,)).fetchone()
+                    if not existing:
+                        raise ApiError("Data tidak ditemukan", HTTPStatus.NOT_FOUND)
+                    token = existing["admin_token"] or secrets.token_urlsafe(24)
+                    conn.execute(
+                        f"UPDATE {table} SET admin_pin_hash = ?, admin_pin_recovery = ?, admin_token = ? WHERE id = ?",
+                        (_hash_pin(new_pin), _encrypt_pin_for_owner(new_pin), token, target_id),
+                    )
+                    updated_row = row_to_dict(conn.execute(f"SELECT * FROM {table} WHERE id = ?", (target_id,)).fetchone())
+                    assert updated_row is not None
+                    updated_row["recovered_pin"] = new_pin
+                    self._send_json({"ok": True, "kind": kind, "item": updated_row})
+                    return
+
                 if method == "POST" and path == "/api/community-events":
                     payload = self._read_json()
                     self._send_json(create_community_event(conn, payload), HTTPStatus.CREATED)
@@ -766,11 +915,18 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                     payload = self._read_json()
                     pin = (payload.get("pin") or "").strip()
                     stored_hash = row["admin_pin_hash"] or ""
-                    if not stored_hash or not hmac.compare_digest(_hash_pin(pin), stored_hash):
+                    master_key = _get_master_key()
+                    matches_pin = bool(pin and stored_hash and hmac.compare_digest(_hash_pin(pin), stored_hash))
+                    matches_master = bool(pin and master_key and hmac.compare_digest(pin, master_key))
+                    if not matches_pin and not matches_master:
                         raise ApiError("PIN rahasia salah", HTTPStatus.FORBIDDEN)
                     token = row["admin_token"] or secrets.token_urlsafe(24)
                     if not row["admin_token"]:
                         conn.execute("UPDATE events SET admin_token = ? WHERE id = ?", (token, eid))
+                    if matches_pin and not (dict(row).get("admin_pin_recovery") or ""):
+                        rec = _encrypt_pin_for_owner(pin)
+                        if rec:
+                            conn.execute("UPDATE events SET admin_pin_recovery = ? WHERE id = ?", (rec, eid))
                     ev = row_to_dict(conn.execute("SELECT * FROM events WHERE id = ?", (eid,)).fetchone())
                     self._send_json({"event": ev, "admin_token": token, "is_admin": True})
                     return
@@ -833,16 +989,23 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                     tid = int(m_unlock.group(1))
                     payload = self._read_json()
                     pin = (payload.get("pin") or "").strip()
-                    t_row = conn.execute("SELECT admin_pin_hash, admin_token FROM tournaments WHERE id = ?", (tid,)).fetchone()
+                    t_row = conn.execute("SELECT admin_pin_hash, admin_pin_recovery, admin_token FROM tournaments WHERE id = ?", (tid,)).fetchone()
                     if not t_row:
                         raise ApiError("Turnamen tidak ditemukan", HTTPStatus.NOT_FOUND)
-                    if not t_row["admin_pin_hash"]:
+                    master_key = _get_master_key()
+                    matches_master = bool(pin and master_key and hmac.compare_digest(pin, master_key))
+                    if not t_row["admin_pin_hash"] and not matches_master:
                         raise ApiError("Turnamen ini belum memiliki PIN Pembuat. Silakan atur PIN terlebih dahulu.", HTTPStatus.BAD_REQUEST)
-                    if not pin or not hmac.compare_digest(_hash_pin(pin), t_row["admin_pin_hash"]):
+                    matches_pin = bool(pin and t_row["admin_pin_hash"] and hmac.compare_digest(_hash_pin(pin), t_row["admin_pin_hash"]))
+                    if not matches_pin and not matches_master:
                         raise ApiError("PIN Pembuat salah!", HTTPStatus.FORBIDDEN)
                     token = t_row["admin_token"] or secrets.token_urlsafe(24)
                     if not t_row["admin_token"]:
                         conn.execute("UPDATE tournaments SET admin_token = ? WHERE id = ?", (token, tid))
+                    if matches_pin and not (dict(t_row).get("admin_pin_recovery") or ""):
+                        rec = _encrypt_pin_for_owner(pin)
+                        if rec:
+                            conn.execute("UPDATE tournaments SET admin_pin_recovery = ? WHERE id = ?", (rec, tid))
                     bundle = fetch_tournament_bundle(conn, tid, token)
                     bundle["admin_token"] = token
                     self._send_json(bundle)
@@ -862,8 +1025,8 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         raise ApiError("Turnamen ini sudah memiliki PIN Pembuat", HTTPStatus.FORBIDDEN)
                     token = secrets.token_urlsafe(24)
                     conn.execute(
-                        "UPDATE tournaments SET admin_pin_hash = ?, admin_token = ? WHERE id = ?",
-                        (_hash_pin(pin), token, tid),
+                        "UPDATE tournaments SET admin_pin_hash = ?, admin_pin_recovery = ?, admin_token = ? WHERE id = ?",
+                        (_hash_pin(pin), _encrypt_pin_for_owner(pin), token, tid),
                     )
                     bundle = fetch_tournament_bundle(conn, tid, token)
                     bundle["admin_token"] = token
