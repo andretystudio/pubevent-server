@@ -287,17 +287,15 @@ def fetch_tournament_bundle(conn: DbConnection, tournament_id: int, req_token: s
     now_ts = time.time()
     matches: list[dict[str, Any]] = []
     for m in raw_matches:
-        rem = m.get("remaining_seconds")
+        el = m.get("elapsed_seconds")
         started = m.get("timer_started_at")
-        is_timer_running = bool(rem is not None and started is not None and m["status"] == "live")
-        if rem is not None and started is not None and m["status"] == "live":
-            elapsed = max(0, int(now_ts - float(started)))
-            live_rem = max(0, int(rem) - elapsed)
-            if live_rem == 0:
-                is_timer_running = False
+        is_timer_running = bool(el is not None and started is not None and m["status"] == "live")
+        if is_timer_running:
+            delta = max(0, int(now_ts - float(started)))
+            live_elapsed = min(24 * 3600, max(0, int(el)) + delta)
         else:
-            live_rem = max(0, int(rem)) if rem is not None else None
-        m["live_remaining_seconds"] = live_rem
+            live_elapsed = max(0, int(el)) if el is not None else None
+        m["live_elapsed_seconds"] = live_elapsed
         m["timer_running"] = is_timer_running
 
         home_team = team_map.get(m["home_team_id"]) if m["home_team_id"] else None

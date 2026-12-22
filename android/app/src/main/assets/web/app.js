@@ -563,14 +563,14 @@ async function api(url, options = {}) {
   return data;
 }
 
-function getMatchRemainingSeconds(m) {
-  if (!m || m.live_remaining_seconds === null || m.live_remaining_seconds === undefined) return null;
-  const base = Number(m.live_remaining_seconds);
+function getMatchElapsedSeconds(m) {
+  if (!m || m.live_elapsed_seconds === null || m.live_elapsed_seconds === undefined) return null;
+  const base = Number(m.live_elapsed_seconds);
   if (!Number.isFinite(base)) return null;
   if (!m.timer_running || m.status !== 'live') return Math.max(0, Math.round(base));
   const syncedAt = state.bundle?._syncedAtMs || Date.now();
-  const elapsed = Math.max(0, Math.floor((Date.now() - syncedAt) / 1000));
-  return Math.max(0, Math.round(base) - elapsed);
+  const delta = Math.max(0, Math.floor((Date.now() - syncedAt) / 1000));
+  return Math.min(24 * 3600, Math.max(0, Math.round(base)) + delta);
 }
 
 function formatMatchClock(sec) {
@@ -584,18 +584,20 @@ function formatMatchClock(sec) {
   return `${String(mins).padStart(2, '0')}:${String(remSec).padStart(2, '0')}`;
 }
 
-function formatMatchRemainingLabel(m) {
-  const sec = getMatchRemainingSeconds(m);
+function formatMatchElapsedLabel(m) {
+  const sec = getMatchElapsedSeconds(m);
   if (sec === null) return '';
-  if (sec <= 0) return 'Waktu Habis (0 mnt)';
-  const minsCeil = Math.ceil(sec / 60);
-  if (m.timer_running && m.status === 'live') {
-    return `Sisa ${minsCeil} mnt · ${formatMatchClock(sec)}`;
+  const mins = Math.floor(sec / 60);
+  if (m.status === 'finished') {
+    return `Akhir ${formatMatchClock(sec)} (${mins} mnt)`;
   }
-  return `Sisa ${minsCeil} mnt (${formatMatchClock(sec)})`;
+  if (m.timer_running && m.status === 'live') {
+    return `${formatMatchClock(sec)} · Menit ${mins}`;
+  }
+  return `Dijeda ${formatMatchClock(sec)} (${mins} mnt)`;
 }
 
-function refreshMatchCountdownElements() {
+function refreshMatchClockElements() {
   const matches = state.bundle?.matches || [];
   if (matches.length === 0) return;
   const byId = new Map(matches.map((m) => [String(m.id), m]));
@@ -603,34 +605,37 @@ function refreshMatchCountdownElements() {
   document.querySelectorAll('[data-match-timer]').forEach((el) => {
     const m = byId.get(el.dataset.matchTimer);
     if (!m) return;
-    const sec = getMatchRemainingSeconds(m);
+    const sec = getMatchElapsedSeconds(m);
     if (sec === null) return;
-    el.textContent = `⏱️ ${formatMatchRemainingLabel(m)}`;
-    el.classList.toggle('running', Boolean(m.timer_running && m.status === 'live' && sec > 0));
-    el.classList.toggle('expired', sec <= 0);
+    el.textContent = `⏱️ ${formatMatchElapsedLabel(m)}`;
+    el.classList.toggle('running', Boolean(m.timer_running && m.status === 'live'));
+    el.classList.remove('expired');
   });
 
   document.querySelectorAll('[data-match-clock-big]').forEach((el) => {
     const m = byId.get(el.dataset.matchClockBig);
     if (!m) return;
-    const sec = getMatchRemainingSeconds(m);
+    const sec = getMatchElapsedSeconds(m);
     el.textContent = sec === null ? '--:--' : formatMatchClock(sec);
-    el.classList.toggle('running', Boolean(m.timer_running && m.status === 'live' && sec > 0));
-    el.classList.toggle('expired', sec !== null && sec <= 0);
+    el.classList.toggle('running', Boolean(m.timer_running && m.status === 'live'));
+    el.classList.remove('expired');
   });
 
   document.querySelectorAll('[data-match-clock-sub]').forEach((el) => {
     const m = byId.get(el.dataset.matchClockSub);
     if (!m) return;
-    const sec = getMatchRemainingSeconds(m);
+    const sec = getMatchElapsedSeconds(m);
     if (sec === null) {
-      el.textContent = 'Waktu pertandingan belum diatur panitia';
-    } else if (sec <= 0) {
-      el.textContent = 'Waktu pertandingan telah habis (0 menit tersisa)';
+      el.textContent = 'Waktu pertandingan belum dimulai panitia';
     } else {
-      const minsCeil = Math.ceil(sec / 60);
-      const statusTxt = m.timer_running && m.status === 'live' ? 'Sedang berjalan' : 'Dijeda';
-      el.textContent = `Sisa ${minsCeil} menit pertandingan · ${statusTxt}`;
+      const mins = Math.floor(sec / 60);
+      const statusTxt =
+        m.status === 'finished'
+          ? 'Waktu selesai'
+          : m.timer_running && m.status === 'live'
+            ? 'Sedang berjalan'
+            : 'Dijeda';
+      el.textContent = `${statusTxt} · ${mins} menit (${formatMatchClock(sec)})`;
     }
   });
 }
@@ -658,7 +663,8 @@ function matchSyncSignature(m) {
     m.match_time,
     (m.events || []).length,
     m.timer_running,
-    m.remaining_seconds,
+    m.elapsed_seconds,
+    m.timer_started_at,
   ]);
 }
 
@@ -755,7 +761,7 @@ async function syncCurrentTournamentBundle() {
         render();
         window.scrollTo(prevX, prevY);
       } else {
-        refreshMatchCountdownElements();
+        refreshMatchClockElements();
       }
     } else if (openModalEl && !isEditingModalField) {
       const openModalId = Number(openModalEl.dataset.matchModalId);
@@ -774,7 +780,7 @@ async function syncCurrentTournamentBundle() {
         const refreshedModalEl = document.querySelector('[data-match-modal-id]');
         if (refreshedModalEl) refreshedModalEl.scrollTop = modalScroll;
       } else {
-        refreshMatchCountdownElements();
+        refreshMatchClockElements();
       }
     }
   } catch (_) {
@@ -794,7 +800,7 @@ function ensureMatchClockTicker() {
   if (!_matchClockInterval) {
     _matchClockInterval = setInterval(() => {
       if (state.view === 'tournament' && state.bundle) {
-        refreshMatchCountdownElements();
+        refreshMatchClockElements();
       }
     }, 1000);
   }
@@ -1637,12 +1643,12 @@ function renderMatchCard(m) {
     })
     .join('');
 
-  const secLeft = getMatchRemainingSeconds(m);
+  const secElapsed = getMatchElapsedSeconds(m);
   const timerHtml =
-    secLeft !== null
+    secElapsed !== null
       ? `<div class="match-timer-row">
-          <span class="match-timer-pill ${m.timer_running && isLive && secLeft > 0 ? 'running' : secLeft <= 0 ? 'expired' : ''}" data-match-timer="${m.id}">
-            ⏱️ ${esc(formatMatchRemainingLabel(m))}
+          <span class="match-timer-pill ${m.timer_running && isLive ? 'running' : ''}" data-match-timer="${m.id}">
+            ⏱️ ${esc(formatMatchElapsedLabel(m))}
           </span>
         </div>`
       : '';
@@ -2937,11 +2943,11 @@ function openMatchModal(matchId, activeModalTab = 'score') {
   const awayTeam = state.bundle.teams.find((t) => t.id === m.away_team_id);
   const editable = isEditable();
   const canEdit = editable && m.home_team_id && m.away_team_id;
-  const secLeft = getMatchRemainingSeconds(m);
-  const isTimerRunning = Boolean(m.timer_running && m.status === 'live' && secLeft !== null && secLeft > 0);
-  const inputMins = secLeft !== null ? Math.floor(secLeft / 60) : 15;
-  const inputSecs = secLeft !== null ? secLeft % 60 : 0;
-  const minsCeil = secLeft !== null ? Math.ceil(secLeft / 60) : null;
+  const secElapsed = getMatchElapsedSeconds(m);
+  const isTimerRunning = Boolean(m.timer_running && m.status === 'live' && secElapsed !== null);
+  const inputMins = secElapsed !== null ? Math.floor(secElapsed / 60) : 0;
+  const inputSecs = secElapsed !== null ? secElapsed % 60 : 0;
+  const elapsedMins = secElapsed !== null ? Math.floor(secElapsed / 60) : null;
 
   const eventsHtml = (m.events || [])
     .map((ev) => {
@@ -2963,13 +2969,15 @@ function openMatchModal(matchId, activeModalTab = 'score') {
       .join('');
   };
 
-  const timeTabBadge = secLeft !== null ? ` (${secLeft <= 0 ? '0 mnt' : `${minsCeil} mnt`})` : '';
+  const timeTabBadge = secElapsed !== null ? ` (${formatMatchClock(secElapsed)})` : '';
   const timeStatusSub =
-    secLeft === null
-      ? 'Waktu pertandingan belum diatur panitia'
-      : secLeft <= 0
-        ? 'Waktu pertandingan telah habis (0 menit tersisa)'
-        : `Sisa ${minsCeil} menit pertandingan · ${isTimerRunning ? 'Sedang berjalan' : 'Dijeda'}`;
+    secElapsed === null
+      ? 'Waktu pertandingan belum dimulai panitia'
+      : m.status === 'finished'
+        ? `Waktu selesai · ${elapsedMins} menit (${formatMatchClock(secElapsed)})`
+        : isTimerRunning
+          ? `Sedang berjalan · ${elapsedMins} menit (${formatMatchClock(secElapsed)})`
+          : `Dijeda · ${elapsedMins} menit (${formatMatchClock(secElapsed)})`;
 
   showModal(`
     <div class="modal-card" data-match-modal-id="${m.id}">
@@ -3004,8 +3012,8 @@ function openMatchModal(matchId, activeModalTab = 'score') {
             </div>
 
             <div class="match-time-panel">
-              <div class="match-clock-big ${isTimerRunning ? 'running' : secLeft !== null && secLeft <= 0 ? 'expired' : ''}" data-match-clock-big="${m.id}">
-                ${secLeft === null ? '--:--' : formatMatchClock(secLeft)}
+              <div class="match-clock-big ${isTimerRunning ? 'running' : ''}" data-match-clock-big="${m.id}">
+                ${secElapsed === null ? '--:--' : formatMatchClock(secElapsed)}
               </div>
               <div class="match-clock-sub" data-match-clock-sub="${m.id}">
                 ${esc(timeStatusSub)}
@@ -3015,14 +3023,20 @@ function openMatchModal(matchId, activeModalTab = 'score') {
                 canEdit
                   ? `
                     <div class="preset-mins-row">
-                      ${[10, 15, 20, 30, 45]
-                        .map((minVal) => `<button class="pill" data-preset-min="${minVal}" type="button">${minVal} mnt</button>`)
+                      ${[
+                        { min: 0, label: '0 mnt (Awal)' },
+                        { min: 15, label: '15 mnt' },
+                        { min: 20, label: '20 mnt' },
+                        { min: 30, label: '30 mnt' },
+                        { min: 45, label: '45 mnt (Babak 2)' },
+                      ]
+                        .map((p) => `<button class="pill" data-preset-min="${p.min}" type="button">${esc(p.label)}</button>`)
                         .join('')}
                     </div>
                     <form id="matchTimerForm">
                       <div class="form-row" style="text-align:left;">
                         <div class="field">
-                          <label>Sisa Menit</label>
+                          <label>Menit Berjalan</label>
                           <input class="input" type="number" name="minutes" id="timerInputMin" min="0" max="300" value="${inputMins}" />
                         </div>
                         <div class="field">
@@ -3032,10 +3046,10 @@ function openMatchModal(matchId, activeModalTab = 'score') {
                       </div>
                       <div style="display:flex; flex-wrap:wrap; gap:8px;">
                         <button class="btn btn-primary" id="btnToggleMatchTimer" type="button" style="flex:1; min-width:160px;">
-                          ${isTimerRunning ? '⏸️ Jeda Timer' : '▶ Mulai Hitung Mundur'}
+                          ${isTimerRunning ? '⏸️ Jeda Waktu' : '▶ Mulai Waktu'}
                         </button>
                         <button class="btn" id="btnSaveMatchTimer" type="submit">💾 Simpan Waktu</button>
-                        ${secLeft !== null ? `<button class="btn btn-danger btn-sm" id="btnClearMatchTimer" type="button" style="color:#000000;">Hapus</button>` : ''}
+                        ${secElapsed !== null ? `<button class="btn btn-danger btn-sm" id="btnClearMatchTimer" type="button" style="color:#000000;">Hapus</button>` : ''}
                       </div>
                     </form>
                   `
@@ -3062,10 +3076,10 @@ function openMatchModal(matchId, activeModalTab = 'score') {
               </div>
 
               ${
-                secLeft !== null
+                secElapsed !== null
                   ? `<div style="display:flex; justify-content:center; margin:-4px 0 12px;">
-                      <button class="match-timer-pill ${isTimerRunning ? 'running' : secLeft <= 0 ? 'expired' : ''}" data-match-timer="${m.id}" data-jump-time-tab type="button" style="cursor:pointer;">
-                        ⏱️ ${esc(formatMatchRemainingLabel(m))}
+                      <button class="match-timer-pill ${isTimerRunning ? 'running' : ''}" data-match-timer="${m.id}" data-jump-time-tab type="button" style="cursor:pointer;">
+                        ⏱️ ${esc(formatMatchElapsedLabel(m))}
                       </button>
                     </div>`
                   : ''
@@ -3194,21 +3208,17 @@ function openMatchModal(matchId, activeModalTab = 'score') {
 
   document.getElementById('btnToggleMatchTimer')?.addEventListener('click', async () => {
     try {
-      const targetSec = isTimerRunning ? getMatchRemainingSeconds(m) ?? readTimerInputSeconds() : readTimerInputSeconds();
-      if (!isTimerRunning && targetSec <= 0) {
-        showToast('Masukkan sisa menit lebih dari 0 terlebih dahulu');
-        return;
-      }
+      const targetSec = isTimerRunning ? getMatchElapsedSeconds(m) ?? readTimerInputSeconds() : readTimerInputSeconds();
       const nextStatus = !isTimerRunning && m.status === 'scheduled' ? 'live' : m.status;
       state.bundle = await api(`/api/matches/${m.id}`, {
         method: 'PATCH',
         body: {
           status: nextStatus,
-          remaining_seconds: targetSec,
+          elapsed_seconds: targetSec,
           timer_running: !isTimerRunning,
         },
       });
-      showToast(!isTimerRunning ? 'Timer pertandingan dimulai!' : 'Timer pertandingan dijeda');
+      showToast(!isTimerRunning ? 'Waktu pertandingan dimulai!' : 'Waktu pertandingan dijeda');
       render();
       openMatchModal(m.id, 'time');
     } catch (err) {
@@ -3223,11 +3233,11 @@ function openMatchModal(matchId, activeModalTab = 'score') {
       state.bundle = await api(`/api/matches/${m.id}`, {
         method: 'PATCH',
         body: {
-          remaining_seconds: targetSec,
-          timer_running: isTimerRunning && targetSec > 0 && m.status === 'live',
+          elapsed_seconds: targetSec,
+          timer_running: isTimerRunning && m.status === 'live',
         },
       });
-      showToast('Sisa waktu pertandingan disimpan!');
+      showToast('Waktu pertandingan disimpan!');
       render();
       openMatchModal(m.id, 'time');
     } catch (err) {
@@ -3239,7 +3249,7 @@ function openMatchModal(matchId, activeModalTab = 'score') {
     try {
       state.bundle = await api(`/api/matches/${m.id}`, {
         method: 'PATCH',
-        body: { remaining_seconds: null, timer_running: false },
+        body: { elapsed_seconds: null, timer_running: false },
       });
       showToast('Waktu pertandingan dihapus');
       render();

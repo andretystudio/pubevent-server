@@ -547,12 +547,12 @@ class ApiIntegrationTests(unittest.TestCase):
         elang_after = next(t for t in updated["teams"] if t["id"] == elang["id"])
         self.assertEqual(elang_after["logo_url"], sample_logo)
 
-    def test_match_timer_remaining_minutes(self) -> None:
+    def test_match_timer_elapsed_count_up(self) -> None:
         status, created = self._req(
             "POST",
             "/api/tournaments",
             {
-                "name": "Turnamen Timer",
+                "name": "Turnamen Waktu Naik",
                 "sport": "Futsal",
                 "format": "league",
                 "admin_pin": "5678",
@@ -563,23 +563,38 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 201)
         token = created["admin_token"]
         mid = created["matches"][0]["id"]
-        self.assertIsNone(created["matches"][0]["live_remaining_seconds"])
+        self.assertIsNone(created["matches"][0]["live_elapsed_seconds"])
         self.assertFalse(created["matches"][0]["timer_running"])
 
+        # Starting from 00:00 should run count-up clock cleanly
+        status, started_zero = self._req(
+            "PATCH",
+            f"/api/matches/{mid}",
+            {"status": "live", "elapsed_seconds": 0, "timer_running": True},
+            token=token,
+        )
+        self.assertEqual(status, 200)
+        m0 = started_zero["matches"][0]
+        self.assertTrue(m0["timer_running"])
+        self.assertIsNotNone(m0["live_elapsed_seconds"])
+        self.assertGreaterEqual(m0["live_elapsed_seconds"], 0)
+        self.assertLess(m0["live_elapsed_seconds"], 5)
+
+        # Setting 2nd half start (45:00 = 2700s) counts up from 2700
         status, updated = self._req(
             "PATCH",
             f"/api/matches/{mid}",
-            {"status": "live", "remaining_seconds": 900, "timer_running": True},
+            {"status": "live", "elapsed_seconds": 2700, "timer_running": True},
             token=token,
         )
         self.assertEqual(status, 200)
         m1 = updated["matches"][0]
         self.assertTrue(m1["timer_running"])
-        self.assertIsNotNone(m1["live_remaining_seconds"])
-        self.assertGreater(m1["live_remaining_seconds"], 895)
-        self.assertLessEqual(m1["live_remaining_seconds"], 900)
+        self.assertIsNotNone(m1["live_elapsed_seconds"])
+        self.assertGreaterEqual(m1["live_elapsed_seconds"], 2700)
+        self.assertLess(m1["live_elapsed_seconds"], 2710)
 
-        # Updating score without timer payload must preserve running timer
+        # Updating score without timer payload must preserve running count-up clock
         status, updated_score = self._req(
             "PATCH",
             f"/api/matches/{mid}",
@@ -590,9 +605,9 @@ class ApiIntegrationTests(unittest.TestCase):
         m2 = updated_score["matches"][0]
         self.assertEqual(m2["home_score"], 2)
         self.assertTrue(m2["timer_running"])
-        self.assertGreater(m2["live_remaining_seconds"], 895)
+        self.assertGreaterEqual(m2["live_elapsed_seconds"], 2700)
 
-        # Pausing timer preserves remaining seconds and stops timer_running
+        # Pausing preserves elapsed seconds and stops timer_running
         status, paused = self._req(
             "PATCH",
             f"/api/matches/{mid}",
@@ -601,17 +616,18 @@ class ApiIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertFalse(paused["matches"][0]["timer_running"])
-        self.assertIsNotNone(paused["matches"][0]["live_remaining_seconds"])
+        self.assertIsNotNone(paused["matches"][0]["live_elapsed_seconds"])
+        self.assertGreaterEqual(paused["matches"][0]["live_elapsed_seconds"], 2700)
 
-        # Clearing timer resets live_remaining_seconds to None
+        # Clearing timer resets live_elapsed_seconds to None
         status, cleared = self._req(
             "PATCH",
             f"/api/matches/{mid}",
-            {"remaining_seconds": None, "timer_running": False},
+            {"elapsed_seconds": None, "timer_running": False},
             token=token,
         )
         self.assertEqual(status, 200)
-        self.assertIsNone(cleared["matches"][0]["live_remaining_seconds"])
+        self.assertIsNone(cleared["matches"][0]["live_elapsed_seconds"])
         self.assertFalse(cleared["matches"][0]["timer_running"])
 
     def test_realtime_sse_stream_pushes_score_update(self) -> None:

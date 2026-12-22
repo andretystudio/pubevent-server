@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS matches (
     venue TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
     remaining_seconds INTEGER,
+    elapsed_seconds INTEGER,
     timer_started_at REAL,
     FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
     FOREIGN KEY (home_team_id) REFERENCES teams(id) ON DELETE SET NULL,
@@ -281,6 +282,7 @@ MYSQL_TABLE_STATEMENTS: list[str] = [
         venue VARCHAR(255) NOT NULL DEFAULT '',
         notes TEXT NULL,
         remaining_seconds INT NULL,
+        elapsed_seconds INT NULL,
         timer_started_at DOUBLE NULL,
         INDEX idx_matches_tournament (tournament_id),
         CONSTRAINT fk_matches_tournament FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
@@ -681,6 +683,8 @@ def _init_mysql_db(db_path: str | None = None) -> None:
         }
         if "remaining_seconds" not in m_cols:
             conn.execute("ALTER TABLE matches ADD COLUMN remaining_seconds INT NULL")
+        if "elapsed_seconds" not in m_cols:
+            conn.execute("ALTER TABLE matches ADD COLUMN elapsed_seconds INT NULL")
         if "timer_started_at" not in m_cols:
             conn.execute("ALTER TABLE matches ADD COLUMN timer_started_at DOUBLE NULL")
 
@@ -715,6 +719,8 @@ def init_db(db_path: str | None = None) -> None:
         m_cols = {row["name"] for row in conn.execute("PRAGMA table_info(matches)").fetchall()}
         if "remaining_seconds" not in m_cols:
             conn.execute("ALTER TABLE matches ADD COLUMN remaining_seconds INTEGER")
+        if "elapsed_seconds" not in m_cols:
+            conn.execute("ALTER TABLE matches ADD COLUMN elapsed_seconds INTEGER")
         if "timer_started_at" not in m_cols:
             conn.execute("ALTER TABLE matches ADD COLUMN timer_started_at REAL")
 
