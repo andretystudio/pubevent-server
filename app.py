@@ -387,6 +387,17 @@ def list_tournaments_summary(conn: DbConnection) -> list[dict[str, Any]]:
     return [row_to_dict(r) for r in rows if r is not None]
 
 
+def _pick_balanced_group(conn: DbConnection, tournament_id: int, num_groups: int) -> str:
+    num_g = max(2, min(8, int(num_groups or 2)))
+    group_names = [f"Grup {chr(65 + i)}" for i in range(num_g)]
+    counts = {g: 0 for g in group_names}
+    for r in conn.execute("SELECT group_name FROM teams WHERE tournament_id = ?", (tournament_id,)).fetchall():
+        g = (r["group_name"] or "").strip()
+        if g in counts:
+            counts[g] += 1
+    return min(group_names, key=lambda g: counts[g])
+
+
 def create_tournament_record(conn: DbConnection, payload: dict[str, Any]) -> dict[str, Any]:
     name = (payload.get("name") or "").strip()
     if not name:
@@ -450,6 +461,9 @@ def create_tournament_record(conn: DbConnection, payload: dict[str, Any]) -> dic
     tid = cur.lastrowid
     assert tid is not None
 
+    will_auto_shuffle_groups = bool(
+        fmt == "group_knockout" and payload.get("auto_generate") and payload.get("shuffle_teams")
+    )
     initial_teams = payload.get("teams") or []
     palette = ["#10b981", "#3b82f6", "#ef4444", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#14b8a6", "#f97316", "#6366f1"]
     for idx, t in enumerate(initial_teams):
@@ -465,8 +479,8 @@ def create_tournament_record(conn: DbConnection, payload: dict[str, Any]) -> dic
             continue
         short_name = (t_obj.get("short_name") or t_name[:3]).upper()
         color = t_obj.get("color") or palette[idx % len(palette)]
-        group_name = t_obj.get("group_name") or ""
-        if fmt == "group_knockout" and not group_name:
+        group_name = (t_obj.get("group_name") or "").strip()
+        if fmt == "group_knockout" and not group_name and not will_auto_shuffle_groups:
             group_name = f"Grup {chr(65 + (idx % num_groups))}"
         logo_url = _sanitize_logo_url(t_obj.get("logo_url"))
         conn.execute(
@@ -912,10 +926,9 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                             continue
                         short_name = (item.get("short_name") or name[:3]).upper()
                         color = item.get("color") or palette[(existing_cnt + idx) % len(palette)]
-                        group_name = item.get("group_name") or ""
+                        group_name = (item.get("group_name") or "").strip()
                         if t_row["format"] == "group_knockout" and not group_name:
-                            num_g = max(2, int(t_row["num_groups"] or 2))
-                            group_name = f"Grup {chr(65 + ((existing_cnt + idx) % num_g))}"
+                            group_name = _pick_balanced_group(conn, tid, int(t_row["num_groups"] or 2))
                         logo_url = _sanitize_logo_url(item.get("logo_url"))
                         cur = conn.execute(
                             """
@@ -946,7 +959,10 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                         for col in ("name", "short_name", "color", "group_name", "seed", "coach"):
                             if col in payload:
                                 fields.append(f"{col} = ?")
-                                vals.append(payload[col])
+                                val = payload[col]
+                                if col == "group_name":
+                                    val = (val or "").strip()
+                                vals.append(val)
                         if "logo_url" in payload:
                             fields.append("logo_url = ?")
                             vals.append(_sanitize_logo_url(payload["logo_url"]))
@@ -1175,8 +1191,7 @@ class CopaKitaHandler(BaseHTTPRequestHandler):
                             existing_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM teams WHERE tournament_id = ?", (tid,)).fetchone()["cnt"]
                             group_name = ""
                             if t_row and t_row["format"] == "group_knockout":
-                                num_g = max(2, int(t_row["num_groups"] or 2))
-                                group_name = f"Grup {chr(65 + (existing_cnt % num_g))}"
+                                group_name = _pick_balanced_group(conn, tid, int(t_row["num_groups"] or 2))
                             tcur = conn.execute(
                                 """
                                 INSERT INTO teams (tournament_id, name, short_name, color, group_name, seed, coach)

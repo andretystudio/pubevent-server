@@ -883,10 +883,30 @@ function readImageAsLogoDataUrl(file) {
   });
 }
 
-function bindTeamRowBuilder(wrapEl, addBtnEl, initialCount = 4) {
+function bindTeamRowBuilder(wrapEl, addBtnEl, initialCount = 4, opts = {}) {
   const placeholders = ['Garuda FC', 'Elang United', 'Rajawali SC', 'Bintang Timur', 'Nusantara FC', 'Harimau Muda'];
+  let groupNames = Array.isArray(opts.groupNames) ? opts.groupNames : [];
 
-  const appendRow = (nameVal = '', logoVal = '') => {
+  const renderGroupSelectHtml = (selectedVal = '') => {
+    const hiddenCls = groupNames.length > 0 ? '' : 'hidden';
+    const options = [
+      `<option value="">Grup Otomatis</option>`,
+      ...groupNames.map((g) => `<option value="${esc(g)}" ${selectedVal === g ? 'selected' : ''}>${esc(g)}</option>`),
+    ].join('');
+    return `<select class="input ${hiddenCls}" data-team-group-select title="Pilih Grup Tim" style="width:auto; min-width:110px; padding:6px 8px; font-size:0.8rem;">${options}</select>`;
+  };
+
+  const syncRowGroupVisibility = (row) => {
+    const sel = row.querySelector('[data-team-group-select]');
+    if (!sel) return;
+    const prevVal = sel.value;
+    sel.classList.toggle('hidden', groupNames.length === 0);
+    sel.innerHTML =
+      `<option value="">Grup Otomatis</option>` +
+      groupNames.map((g) => `<option value="${esc(g)}" ${prevVal === g ? 'selected' : ''}>${esc(g)}</option>`).join('');
+  };
+
+  const appendRow = (nameVal = '', logoVal = '', groupVal = '') => {
     const idx = wrapEl.querySelectorAll('.team-input-row').length;
     const row = document.createElement('div');
     row.className = 'team-input-row';
@@ -898,10 +918,12 @@ function bindTeamRowBuilder(wrapEl, addBtnEl, initialCount = 4) {
         ${logoVal ? `<img src="${esc(logoVal)}" alt="Logo" />` : '🛡️'}
       </button>
       <input class="input" type="text" data-team-name value="${esc(nameVal)}" placeholder="${esc(ph)}" style="flex:1; min-width:0;" />
+      ${renderGroupSelectHtml(groupVal)}
       <button type="button" class="btn btn-sm" data-pick-logo-btn title="Pilih Gambar Logo">🖼️ Logo</button>
       <button type="button" class="btn btn-sm ${logoVal ? '' : 'hidden'}" data-clear-logo title="Hapus Logo">✕</button>
       <button type="button" class="btn btn-ghost btn-sm" data-remove-row title="Hapus Baris">🗑️</button>
     `;
+    syncRowGroupVisibility(row);
 
     const fileInput = row.querySelector('[data-logo-file]');
     const pickBtn = row.querySelector('[data-pick-logo]');
@@ -959,12 +981,19 @@ function bindTeamRowBuilder(wrapEl, addBtnEl, initialCount = 4) {
 
   return {
     appendRow,
+    setGroupNames(nextGroups) {
+      groupNames = Array.isArray(nextGroups) ? nextGroups : [];
+      wrapEl.querySelectorAll('.team-input-row').forEach(syncRowGroupVisibility);
+    },
     collectTeams() {
       const result = [];
       wrapEl.querySelectorAll('.team-input-row').forEach((r) => {
         const name = (r.querySelector('[data-team-name]')?.value || '').trim();
         if (name) {
-          result.push({ name, logo_url: r.dataset.logoUrl || '' });
+          const item = { name, logo_url: r.dataset.logoUrl || '' };
+          const grp = r.querySelector('[data-team-group-select]')?.value || '';
+          if (grp) item.group_name = grp;
+          result.push(item);
         }
       });
       return result;
@@ -1949,6 +1978,9 @@ function renderPollsTab() {
 
 function renderTeamsSettingsTab() {
   const { tournament, teams } = state.bundle;
+  const groupNames = tournament.format === 'group_knockout'
+    ? Array.from({ length: Math.max(2, Math.min(8, Number(tournament.num_groups || 2))) }, (_, i) => `Grup ${String.fromCharCode(65 + i)}`)
+    : [];
   const teamCards = teams
     .map((t) => {
       const playersHtml = (t.players || [])
@@ -1977,7 +2009,14 @@ function renderTeamsSettingsTab() {
             </div>
             ${
               isEditable()
-                ? `<div style="display:flex; gap:4px;">
+                ? `<div style="display:flex; flex-wrap:wrap; align-items:center; gap:4px;">
+                    ${
+                      groupNames.length > 0
+                        ? `<select class="input" data-team-group="${t.id}" title="Pindah Grup Tim" style="width:auto; min-width:92px; padding:5px 8px; font-size:0.76rem; font-weight:700;">
+                            ${groupNames.map((g) => `<option value="${esc(g)}" ${t.group_name === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}
+                          </select>`
+                        : ''
+                    }
                     <button class="btn btn-sm" data-logo-team="${t.id}" type="button" title="Pasang / Ganti Logo Tim">🖼️ Logo</button>
                     <button class="btn btn-sm" data-add-player-team="${t.id}" type="button">+ Pemain</button>
                     <button class="btn btn-sm" data-del-team="${t.id}" type="button" title="Hapus Tim">🗑️</button>
@@ -2247,6 +2286,21 @@ function bindTournamentEvents() {
   });
 
   document.getElementById('btnAddTeam')?.addEventListener('click', openAddTeamModal);
+  document.querySelectorAll('[data-team-group]').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      const teamId = Number(sel.dataset.teamGroup);
+      try {
+        state.bundle = await api(`/api/teams/${teamId}`, {
+          method: 'PATCH',
+          body: { group_name: sel.value },
+        });
+        showToast(`Tim dipindahkan ke ${sel.value}. Klik Generate Jadwal bila jadwal perlu diperbarui.`);
+        render();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
   document.querySelectorAll('[data-logo-team]').forEach((el) => {
     el.addEventListener('click', () => {
       const teamId = Number(el.dataset.logoTeam);
@@ -2670,15 +2724,27 @@ function openCreateTournamentModal() {
 
   const fmtSelect = document.getElementById('createFmtSelect');
   const groupRow = document.getElementById('groupOptionsRow');
-  fmtSelect.addEventListener('change', () => {
-    groupRow.style.display = fmtSelect.value === 'group_knockout' ? 'grid' : 'none';
-  });
+  const numGroupsInput = document.querySelector('#createTourForm input[name="num_groups"]');
 
   const teamBuilder = bindTeamRowBuilder(
     document.getElementById('createTeamRowsWrap'),
     document.getElementById('btnAddCreateTeamRow'),
     4
   );
+
+  const refreshCreateGroupOptions = () => {
+    const isGroup = fmtSelect.value === 'group_knockout';
+    groupRow.style.display = isGroup ? 'grid' : 'none';
+    if (!isGroup) {
+      teamBuilder.setGroupNames([]);
+      return;
+    }
+    const cnt = Math.max(2, Math.min(8, Number(numGroupsInput?.value || 2)));
+    teamBuilder.setGroupNames(Array.from({ length: cnt }, (_, i) => `Grup ${String.fromCharCode(65 + i)}`));
+  };
+  fmtSelect.addEventListener('change', refreshCreateGroupOptions);
+  numGroupsInput?.addEventListener('input', refreshCreateGroupOptions);
+  refreshCreateGroupOptions();
 
   document.getElementById('btnToggleBulkTeams')?.addEventListener('click', () => {
     document.getElementById('bulkTeamsWrap')?.classList.toggle('hidden');

@@ -258,14 +258,14 @@ def generate_fixtures(conn: DbConnection, tournament_id: int, shuffle_teams: boo
     if len(team_list) < 2:
         raise ValueError("Minimal 2 tim diperlukan untuk membuat jadwal pertandingan")
 
-    if shuffle_teams:
+    fmt = tournament["format"]
+    if shuffle_teams and fmt in ("league", "knockout"):
         random.shuffle(team_list)
 
     # Clear previous matches & events for fresh generation
     conn.execute("DELETE FROM match_events WHERE tournament_id = ?", (tournament_id,))
     conn.execute("DELETE FROM matches WHERE tournament_id = ?", (tournament_id,))
 
-    fmt = tournament["format"]
     created_count = 0
 
     if fmt == "league":
@@ -307,17 +307,27 @@ def generate_fixtures(conn: DbConnection, tournament_id: int, shuffle_teams: boo
             num_groups = max(1, len(team_list) // 2)
         group_names = [f"Grup {chr(65 + i)}" for i in range(num_groups)]
 
-        # Respect existing group_name if all teams have valid groups, else distribute balanced
-        existing_valid = all(t["group_name"] in group_names for t in team_list)
+        # Preserve existing valid group_name assignments so teams never move between groups on schedule generation
         groups: dict[str, list[int]] = {g: [] for g in group_names}
-        if existing_valid and not shuffle_teams:
-            for t in team_list:
-                groups[t["group_name"]].append(t["id"])
-        else:
-            for idx, t in enumerate(team_list):
-                g_name = group_names[idx % num_groups]
-                groups[g_name].append(t["id"])
-                conn.execute("UPDATE teams SET group_name = ? WHERE id = ?", (g_name, t["id"]))
+        unassigned: list[dict[str, Any]] = []
+        for t in team_list:
+            g_existing = (t.get("group_name") or "").strip()
+            if g_existing in groups:
+                groups[g_existing].append(t["id"])
+            else:
+                unassigned.append(t)
+
+        if shuffle_teams:
+            random.shuffle(unassigned)
+
+        for t in unassigned:
+            target_g = min(group_names, key=lambda g: len(groups[g]))
+            groups[target_g].append(t["id"])
+            conn.execute("UPDATE teams SET group_name = ? WHERE id = ?", (target_g, t["id"]))
+
+        if shuffle_teams:
+            for g_name in group_names:
+                random.shuffle(groups[g_name])
 
         max_group_round = 0
         multiplier = max(1, min(2, int(tournament["rounds_multiplier"] or 1)))

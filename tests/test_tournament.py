@@ -675,6 +675,51 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertTrue(done_ev.wait(timeout=3.0), f"SSE stream did not push update event; got: {got_events}")
         self.assertIn("event: update", got_events)
 
+    def test_group_fixtures_strictly_respect_assigned_groups(self) -> None:
+        status, created = self._req(
+            "POST",
+            "/api/tournaments",
+            {
+                "name": "Turnamen Grup Ketat",
+                "sport": "Futsal",
+                "format": "group_knockout",
+                "num_groups": 2,
+                "advance_per_group": 2,
+                "admin_pin": "2468",
+                "teams": [
+                    {"name": "A1", "group_name": "Grup A"},
+                    {"name": "A2", "group_name": "Grup A"},
+                    {"name": "A3", "group_name": "Grup A"},
+                    {"name": "B1", "group_name": "Grup B"},
+                    {"name": "B2", "group_name": "Grup B"},
+                    {"name": "B3", "group_name": "Grup B"},
+                ],
+                "auto_generate": True,
+                "shuffle_teams": True,
+            },
+        )
+        self.assertEqual(status, 201)
+        tid = created["tournament"]["id"]
+        token = created["admin_token"]
+
+        def assert_matches_match_groups(bundle: dict) -> None:
+            team_groups = {t["id"]: t["group_name"] for t in bundle["teams"]}
+            self.assertEqual({t["name"]: t["group_name"] for t in bundle["teams"] if t["name"].startswith("A")}, {"A1": "Grup A", "A2": "Grup A", "A3": "Grup A"})
+            self.assertEqual({t["name"]: t["group_name"] for t in bundle["teams"] if t["name"].startswith("B")}, {"B1": "Grup B", "B2": "Grup B", "B3": "Grup B"})
+            for m in bundle["matches"]:
+                if m["stage"] == "group":
+                    self.assertIn(m["group_name"], ("Grup A", "Grup B"))
+                    self.assertEqual(team_groups[m["home_team_id"]], m["group_name"])
+                    self.assertEqual(team_groups[m["away_team_id"]], m["group_name"])
+
+        assert_matches_match_groups(created)
+
+        # Regenerating schedule repeatedly with shuffle_teams=True must NEVER move teams across groups
+        for _ in range(8):
+            st, regen = self._req("POST", f"/api/tournaments/{tid}/generate", {"shuffle_teams": True}, token=token)
+            self.assertEqual(st, 200)
+            assert_matches_match_groups(regen)
+
 
 if __name__ == "__main__":
     unittest.main()
