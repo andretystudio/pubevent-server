@@ -1643,6 +1643,35 @@ function openAboutModal() {
   `);
 }
 
+function openBookingFgModal() {
+  const waNumber = '+6289654291381';
+  const waText = encodeURIComponent('Halo Publisher Photosport, saya ingin booking FG untuk dokumentasi event/turnamen.');
+  const waLink = `https://wa.me/6289654291381?text=${waText}`;
+  showModal(`
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">📸 Booking FG Publisher</h3>
+        <button class="btn btn-sm" data-close-modal type="button">✕</button>
+      </div>
+      <p style="margin-top:0; font-size:0.88rem; color:var(--text-muted);">
+        Ingin booking jasa Fotografer <strong>Publisher Photosport</strong> untuk liputan turnamen atau event olahraga Anda? Hubungi langsung lewat WhatsApp:
+      </p>
+      <div class="card" style="background:var(--surface-2); padding:12px; margin-bottom:14px;">
+        <div style="font-size:0.78rem; color:var(--text-muted); font-weight:700;">Publisher Photosport · WhatsApp</div>
+        <div style="font-size:1.12rem; font-weight:800; margin-top:2px;">${waNumber}</div>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <a class="btn btn-primary" href="${waLink}" target="_blank" rel="noopener noreferrer" style="flex:1;">💬 Chat WhatsApp</a>
+        <button class="btn" id="btnCopyBookingFgWa" type="button" style="flex:1;">📋 Salin Nomor</button>
+      </div>
+    </div>
+  `);
+  document.getElementById('btnCopyBookingFgWa')?.addEventListener('click', () => {
+    copyTextSafe(waNumber);
+    showToast(`Nomor WhatsApp disalin: ${waNumber}`);
+  });
+}
+
 function openContactModal() {
   const waNumber = '+6289654291381';
   const waLink = 'https://wa.me/6289654291381';
@@ -4053,6 +4082,8 @@ async function init() {
       } else if (action === 'events') {
         state.publicCodeLock = null;
         loadEventsView();
+      } else if (action === 'booking-fg') {
+        openBookingFgModal();
       } else if (action === 'owner-pin') {
         openOwnerRecoveryModal();
       } else if (action === 'share') {
